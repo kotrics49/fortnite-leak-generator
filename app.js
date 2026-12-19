@@ -102,7 +102,8 @@ function normalize(data) {
   name: bundle.name || "Bundle",
   image,
   color: firstItem ? getColor(firstItem) : "#a34be8",
-  shopColors: entry.colors || null
+  shopColors: entry.colors || null,
+  isBundle: true
 });
         }
       }
@@ -130,7 +131,8 @@ function normalize(data) {
   name: item.name,
   image,
   color: getColor(item),
-  shopColors: entry.colors || null
+  shopColors: entry.colors || null,
+  isBundle: false
 });
   }
 }
