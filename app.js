@@ -233,17 +233,17 @@ async function generate() {
   const ctx = canvas.getContext("2d");
 
   const W = 1080;
-const margin = 0;
-const gap = 2;
+const H = 1350;
+
+const margin = 30;
+const gap = 12;
 
 const count = cosmetics.length;
-const cols = 7;
+const cols = 4;
 const rows = Math.ceil(count / cols);
 
 const cardW = (W - margin * 2 - gap * (cols - 1)) / cols;
-const cardH = cardW;
-
-const H = margin * 2 + rows * (cardH + gap) - gap;
+const cardH = (H - margin * 2 - gap * (rows - 1)) / rows;
 
 canvas.width = W;
 canvas.height = H;
