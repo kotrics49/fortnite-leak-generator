@@ -381,14 +381,47 @@ if (lines[1]) {
 }
   }
 
-  // Letöltés
-  const link = $("download");
+// Letöltés – iPhone és Android támogatással
+const link = $("download");
 
-  link.href = canvas.toDataURL("image/png");
-  link.download = "fortnite-item-shop.png";
+canvas.toBlob(async (blob) => {
+  if (!blob) {
+    setMessage("Nem sikerült elkészíteni a PNG-képet.", true);
+    return;
+  }
+
+  const file = new File([blob], "fortnite-ujdonsagok.png", {
+    type: "image/png"
+  });
+
   link.hidden = false;
-  link.textContent = "TikTok-kép letöltése";
+  link.textContent = "PNG-kép mentése";
 
+  link.onclick = async (event) => {
+    event.preventDefault();
+
+    if (navigator.share && navigator.canShare &&
+        navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({
+          files: [file],
+          title: "Fortnite újdonságok"
+        });
+      } catch (error) {
+        if (error.name !== "AbortError") {
+          setMessage("A megosztás nem sikerült.", true);
+        }
+      }
+    } else {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "fortnite-ujdonsagok.png";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+  };
+}, "image/png");
   setMessage(
     `Elkészült! ${count} ajánlat egyetlen képen.`
   );
