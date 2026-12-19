@@ -413,13 +413,13 @@ canvas.toBlob(async (blob) => {
         }
       }
     } else {
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "fortnite-ujdonsagok.png";
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    }
+    const url = URL.createObjectURL(blob);
+    window.open(url, "_blank");
+
+    setTimeout(() => {
+        URL.revokeObjectURL(url);
+    }, 60000);
+}
   };
 }, "image/png");
   setMessage(
