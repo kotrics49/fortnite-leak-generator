@@ -262,64 +262,121 @@ async function generate() {
   const ctx = canvas.getContext("2d");
 
   const W = 1080;
-const H = 1350;
+  const H = 1350;
+  const margin = 20;
+  const gap = 8;
+  const cols = 8;
 
-const margin = 30;
-const gap = 12;
+  canvas.width = W;
+  canvas.height = H;
 
-const count = cosmetics.length;
-const cols = 4;
-const rows = Math.ceil(count / cols);
+  // Mozaikos elrendezés
+  const occupied = [];
+  const placements = [];
 
-const cardW = (W - margin * 2 - gap * (cols - 1)) / cols;
-const cardH = (H - margin * 2 - gap * (rows - 1)) / rows;
+  function isFree(row, col, rowSpan, colSpan) {
+    for (let r = row; r < row + rowSpan; r++) {
+      for (let c = col; c < col + colSpan; c++) {
+        if (c >= cols || (occupied[r] && occupied[r][c])) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
 
-canvas.width = W;
-canvas.height = H;
+  function occupy(row, col, rowSpan, colSpan) {
+    for (let r = row; r < row + rowSpan; r++) {
+      if (!occupied[r]) occupied[r] = [];
+
+      for (let c = col; c < col + colSpan; c++) {
+        occupied[r][c] = true;
+      }
+    }
+  }
+
+  for (const item of cosmetics) {
+    const colSpan = item.isBundle ? 2 : 1;
+    const rowSpan = item.isBundle ? 2 : 1;
+
+    let placed = false;
+
+    for (let row = 0; !placed; row++) {
+      for (let col = 0; col <= cols - colSpan; col++) {
+        if (isFree(row, col, rowSpan, colSpan)) {
+          occupy(row, col, rowSpan, colSpan);
+
+          placements.push({
+            item,
+            row,
+            col,
+            rowSpan,
+            colSpan
+          });
+
+          placed = true;
+          break;
+        }
+      }
+    }
+  }
+
+  const rows = occupied.length;
+  const cellW = (W - margin * 2 - gap * (cols - 1)) / cols;
+  const cellH = (H - margin * 2 - gap * (rows - 1)) / rows;
 
   // Háttér
   ctx.fillStyle = "#111111";
   ctx.fillRect(0, 0, W, H);
 
-  for (let i = 0; i < count; i++) {
-    const item = cosmetics[i];
+  // Kártyák rajzolása
+  for (const placement of placements) {
+    const item = placement.item;
 
-    const col = i % cols;
-    const row = Math.floor(i / cols);
+    const x = margin + placement.col * (cellW + gap);
+    const y = margin + placement.row * (cellH + gap);
 
-    const x = margin + col * (cardW + gap);
-    const y = margin + row * (cardH + gap);
+    const cardW = placement.colSpan * cellW +
+      (placement.colSpan - 1) * gap;
 
-    // Eredeti Fortnite Item Shop háttérszínek
-const shopColors = item.shopColors || {};
+    const cardH = placement.rowSpan * cellH +
+      (placement.rowSpan - 1) * gap;
 
-const toColor = (value) => {
-  if (!value) return null;
-  return value.startsWith("#") ? value : "#" + value;
-};
+    // Fortnite háttérszínek
+    const colors = item.shopColors || {};
 
-const color1 = toColor(shopColors.color1);
-const color2 = toColor(shopColors.color2);
-const color3 = toColor(shopColors.color3);
+    const toColor = (value) => {
+      if (!value) return null;
+      return value.startsWith("#") ? value : "#" + value;
+    };
 
-if (color1 && color2) {
-  const shopGradient = ctx.createLinearGradient(x, y, x, y + cardH);
+    const color1 = toColor(colors.color1);
+    const color2 = toColor(colors.color2);
+    const color3 = toColor(colors.color3);
 
-  shopGradient.addColorStop(0, color1);
-  shopGradient.addColorStop(0.5, color2);
-  shopGradient.addColorStop(1, color3 || color2);
+    if (color1 && color2) {
+      const gradient = ctx.createLinearGradient(
+        x, y, x, y + cardH
+      );
 
-  ctx.fillStyle = shopGradient;
-} else {
-  ctx.fillStyle = item.color || "#64748b";
-}
+      gradient.addColorStop(0, color1);
+      gradient.addColorStop(0.5, color2);
+      gradient.addColorStop(1, color3 || color2);
 
-ctx.fillRect(x, y, cardW, cardH);
+      ctx.fillStyle = gradient;
+    } else {
+      ctx.fillStyle = item.color || "#64748b";
+    }
+
+    ctx.fillRect(x, y, cardW, cardH);
+
     // Tárgy képe
     const img = await loadImage(item.image);
 
+    const nameHeight = Math.max(25, cardH * 0.19);
+    const imageAreaHeight = cardH - nameHeight;
+
     if (img) {
-      const imageAreaHeight = cardH * 0.78;
       const maxW = cardW * 0.94;
       const maxH = imageAreaHeight * 0.94;
 
@@ -341,9 +398,7 @@ ctx.fillRect(x, y, cardW, cardH);
     }
 
     // Név háttere
-    const nameHeight = cardH * 0.22;
-
-    ctx.fillStyle = "rgba(0,0,0,0.65)";
+    ctx.fillStyle = "rgba(0,0,0,0.75)";
     ctx.fillRect(
       x,
       y + cardH - nameHeight,
@@ -351,111 +406,100 @@ ctx.fillRect(x, y, cardW, cardH);
       nameHeight
     );
 
-    // Angol név
+    // Név
     ctx.fillStyle = "#ffffff";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
 
-    const fontSize = Math.max(
-      11,
-      Math.min(24, cardW / 10, nameHeight / 2.2)
+    let fontSize = Math.min(
+      22,
+      Math.max(11, cardW / 8),
+      Math.max(11, nameHeight * 0.48)
     );
 
     ctx.font = `bold ${fontSize}px Arial`;
 
-   const words = item.name.split(" ");
-const lines = ["", ""];
+    let name = item.name || "Unknown";
 
-for (const word of words) {
-  const candidate = lines[0]
-    ? lines[0] + " " + word
-    : word;
+    while (
+      ctx.measureText(name).width > cardW - 8 &&
+      fontSize > 9
+    ) {
+      fontSize--;
+      ctx.font = `bold ${fontSize}px Arial`;
+    }
 
-  if (
-    ctx.measureText(candidate).width <= cardW - 10 &&
-    !lines[1]
-  ) {
-    lines[0] = candidate;
-  } else {
-    lines[1] += (lines[1] ? " " : "") + word;
-  }
-}
-
-if (lines[1]) {
-  while (
-    ctx.measureText(lines[1] + "…").width > cardW - 10 &&
-    lines[1].length > 3
-  ) {
-    lines[1] = lines[1].slice(0, -1);
-  }
-
-  lines[1] = lines[1].trim() + "…";
-}
-
-const lineHeight = fontSize * 1.05;
-const centerY = y + cardH - nameHeight / 2;
-
-ctx.fillText(
-  lines[0],
-  x + cardW / 2,
-  centerY - (lines[1] ? lineHeight / 2 : 0)
-);
-
-if (lines[1]) {
-  ctx.fillText(
-    lines[1],
-    x + cardW / 2,
-    centerY + lineHeight / 2
-  );
-}
-  }
-
-// Letöltés – iPhone és Android támogatással
-const link = $("download");
-
-canvas.toBlob(async (blob) => {
-  if (!blob) {
-    setMessage("Nem sikerült elkészíteni a PNG-képet.", true);
-    return;
-  }
-
-  const file = new File([blob], "fortnite-ujdonsagok.png", {
-    type: "image/png"
-  });
-
-  link.hidden = false;
-  link.textContent = "PNG-kép mentése";
-
-  link.onclick = async (event) => {
-    event.preventDefault();
-
-    if (navigator.share && navigator.canShare &&
-        navigator.canShare({ files: [file] })) {
-      try {
-        await navigator.share({
-          files: [file],
-          title: "Fortnite újdonságok"
-        });
-      } catch (error) {
-        if (error.name !== "AbortError") {
-          setMessage("A megosztás nem sikerült.", true);
-        }
+    if (ctx.measureText(name).width > cardW - 8) {
+      while (
+        ctx.measureText(name + "…").width > cardW - 8 &&
+        name.length > 3
+      ) {
+        name = name.slice(0, -1);
       }
-    } else {
-    const url = URL.createObjectURL(blob);
-    window.open(url, "_blank");
 
-    setTimeout(() => {
-        URL.revokeObjectURL(url);
-    }, 60000);
-}
-  };
-}, "image/png");
+      name = name.trim() + "…";
+    }
+
+    ctx.fillText(
+      name,
+      x + cardW / 2,
+      y + cardH - nameHeight / 2
+    );
+  }
+
+  // PNG mentése és megosztása
+  const link = $("download");
+
+  canvas.toBlob(async (blob) => {
+    if (!blob) {
+      setMessage("Nem sikerült elkészíteni a PNG-képet.", true);
+      return;
+    }
+
+    const file = new File(
+      [blob],
+      "fortnite-ujdonsagok.png",
+      { type: "image/png" }
+    );
+
+    link.hidden = false;
+    link.textContent = "PNG-kép mentése";
+
+    link.onclick = async (event) => {
+      event.preventDefault();
+
+      if (
+        navigator.share &&
+        navigator.canShare &&
+        navigator.canShare({ files: [file] })
+      ) {
+        try {
+          await navigator.share({
+            files: [file],
+            title: "Fortnite újdonságok"
+          });
+        } catch (error) {
+          if (error.name !== "AbortError") {
+            setMessage("A megosztás nem sikerült.", true);
+          }
+        }
+      } else {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+
+        a.href = url;
+        a.download = "fortnite-ujdonsagok.png";
+        a.click();
+
+        setTimeout(() => URL.revokeObjectURL(url), 3000);
+      }
+    };
+  }, "image/png");
+
   setMessage(
-    `Elkészült! ${count} ajánlat egyetlen képen.`
+    `Elkészült! ${cosmetics.length} ajánlat egyetlen képen.`
   );
 }
-
 
 $("fetchBtn").addEventListener("click", fetchCosmetics);
 $("generateBtn").addEventListener("click", generate);
