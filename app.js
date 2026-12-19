@@ -186,7 +186,34 @@ async function fetchCosmetics() {
     }
 
     const json = await res.json();
-    cosmetics = normalize(json);
+    const allCosmetics = normalize(json);
+
+const storageKey = "fortniteShopDailyHistory";
+const today = new Date().toLocaleDateString("sv-SE");
+
+let saved = JSON.parse(localStorage.getItem(storageKey) || "null");
+
+if (!saved || saved.date !== today) {
+    const previousIds = new Set(saved?.ids || []);
+
+    const newItems = saved
+        ? allCosmetics.filter(item => !previousIds.has(String(item.id)))
+        : allCosmetics;
+
+    saved = {
+        date: today,
+        ids: allCosmetics.map(item => String(item.id)),
+        newIds: newItems.map(item => String(item.id))
+    };
+
+    localStorage.setItem(storageKey, JSON.stringify(saved));
+}
+
+const newIds = new Set(saved.newIds || []);
+
+cosmetics = allCosmetics.filter(item =>
+    newIds.has(String(item.id))
+);
 
     $("totalCount").textContent = cosmetics.length;
     $("outfitCount").textContent = "—";
