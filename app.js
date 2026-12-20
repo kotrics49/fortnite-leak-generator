@@ -98,7 +98,8 @@ function normalize(data) {
             image,
             color: firstItem ? getColor(firstItem) : "#a34be8",
             shopColors: entry.colors || null,
-            isBundle: true
+            isBundle: true,
+            isSkin: false
           });
         }
       }
@@ -127,7 +128,10 @@ function normalize(data) {
         image,
         color: getColor(item),
         shopColors: entry.colors || null,
-        isBundle: false
+        isBundle: false,
+        isSkin: (
+          item.type?.value || ""
+        ).toLowerCase() === "outfit"
       });
     }
   }
@@ -253,63 +257,92 @@ function loadImage(url) {
   });
 }
 
-// Automatikus, kiegyensúlyozott mozaikelrendezés
+// Automatikus mozaikelrendezés
 function createLayout(items, cols) {
-  const columnHeights = Array(cols).fill(0);
+  const occupied = [];
   const placements = [];
 
-  // A bundle-ök először kapnak helyet
-  const sortedItems = [...items].sort(
-    (a, b) => Number(b.isBundle) - Number(a.isBundle)
-  );
+  // Bundle-ök és skinek kerülnek előre
+  const sortedItems = [...items].sort((a, b) => {
+    const getPriority = item => {
+      if (item.isBundle) return 3;
+      if (item.isSkin) return 2;
+      return 1;
+    };
 
-  for (const item of sortedItems) {
-    const colSpan = item.isBundle ? 2 : 1;
-    const rowSpan = item.isBundle ? 2 : 1;
+    return getPriority(b) - getPriority(a);
+  });
 
-    let bestCol = 0;
-    let bestRow = Infinity;
-    let bestScore = Infinity;
-
-    // Megkeressük a legalacsonyabb szabad helyet
-    for (let col = 0; col <= cols - colSpan; col++) {
-      const row = Math.max(
-        ...columnHeights.slice(col, col + colSpan)
-      );
-
-      const unevenness =
-        Math.max(...columnHeights.slice(col, col + colSpan)) -
-        Math.min(...columnHeights.slice(col, col + colSpan));
-
-      const score = row * 100 + unevenness * 10 + col * 0.001;
-
-      if (score < bestScore) {
-        bestScore = score;
-        bestCol = col;
-        bestRow = row;
+  function isFree(row, col, rowSpan, colSpan) {
+    for (let r = row; r < row + rowSpan; r++) {
+      for (let c = col; c < col + colSpan; c++) {
+        if (c >= cols || (occupied[r] && occupied[r][c])) {
+          return false;
+        }
       }
     }
 
-    placements.push({
-      item,
-      col: bestCol,
-      row: bestRow,
-      colSpan,
-      rowSpan
-    });
+    return true;
+  }
 
-    for (let c = bestCol; c < bestCol + colSpan; c++) {
-      columnHeights[c] = bestRow + rowSpan;
+  function occupy(row, col, rowSpan, colSpan) {
+    for (let r = row; r < row + rowSpan; r++) {
+      if (!occupied[r]) occupied[r] = [];
+
+      for (let c = col; c < col + colSpan; c++) {
+        occupied[r][c] = true;
+      }
     }
   }
 
-  return {
-    placements,
-    maxRows: Math.max(...columnHeights)
-  };
+  for (const item of sortedItems) {
+    // Bundle: 2x2
+    // Skin: 2x3
+    // Egyéb: 1x1
+    const colSpan = item.isBundle || item.isSkin ? 2 : 1;
+    const rowSpan = item.isSkin ? 3 : item.isBundle ? 2 : 1;
+
+    let best = null;
+    let bestScore = Infinity;
+
+    for (let row = 0; row < items.length * 3; row++) {
+      for (let col = 0; col <= cols - colSpan; col++) {
+        if (!isFree(row, col, rowSpan, colSpan)) continue;
+
+        const score =
+          row * 100 +
+          Math.abs(col - (cols - colSpan) / 2) * 0.15;
+
+        if (score < bestScore) {
+          bestScore = score;
+          best = { row, col };
+        }
+      }
+
+      if (best && row > best.row + 1) break;
+    }
+
+    if (!best) continue;
+
+    occupy(best.row, best.col, rowSpan, colSpan);
+
+    placements.push({
+      item,
+      row: best.row,
+      col: best.col,
+      rowSpan,
+      colSpan
+    });
+  }
+
+  const maxRows = Math.max(
+    ...placements.map(p => p.row + p.rowSpan)
+  );
+
+  return { placements, maxRows };
 }
 
-// Hosszú szavak tördelése is, levágás nélkül
+// Szöveg több sorba tördelése
 function wrapText(ctx, text, maxWidth) {
   const words = String(text).split(/\s+/);
   const lines = [];
@@ -320,35 +353,33 @@ function wrapText(ctx, text, maxWidth) {
 
     if (ctx.measureText(test).width <= maxWidth) {
       line = test;
-      continue;
-    }
-
-    if (line) {
-      lines.push(line);
-      line = "";
-    }
-
-    // Ha egyetlen szó túl hosszú, karakterenként törjük
-    if (ctx.measureText(word).width > maxWidth) {
-      let part = "";
-
-      for (const char of word) {
-        const testPart = part + char;
-
-        if (
-          ctx.measureText(testPart).width <= maxWidth ||
-          !part
-        ) {
-          part = testPart;
-        } else {
-          lines.push(part);
-          part = char;
-        }
+    } else {
+      if (line) {
+        lines.push(line);
+        line = "";
       }
 
-      line = part;
-    } else {
-      line = word;
+      if (ctx.measureText(word).width > maxWidth) {
+        let part = "";
+
+        for (const char of word) {
+          const testPart = part + char;
+
+          if (
+            ctx.measureText(testPart).width <= maxWidth ||
+            !part
+          ) {
+            part = testPart;
+          } else {
+            lines.push(part);
+            part = char;
+          }
+        }
+
+        line = part;
+      } else {
+        line = word;
+      }
     }
   }
 
@@ -357,28 +388,20 @@ function wrapText(ctx, text, maxWidth) {
   return lines;
 }
 
+// Felirat rajzolása
 function drawLabel(ctx, item, x, y, w, h) {
-  const maxWidth = w - 16;
+  const maxWidth = w - 14;
 
-  let fontSize = item.isBundle ? 25 : 19;
-  const minFontSize = 9;
-
+  let fontSize = item.isBundle ? 23 : item.isSkin ? 22 : 18;
   let lines = [];
 
-  // Addig csökkentjük a betűméretet, amíg elfér
-  while (fontSize >= minFontSize) {
+  while (fontSize >= 9) {
     ctx.font = `bold ${fontSize}px Arial`;
-
-    lines = wrapText(
-      ctx,
-      item.name || "Unknown",
-      maxWidth
-    );
+    lines = wrapText(ctx, item.name || "Unknown", maxWidth);
 
     const lineHeight = fontSize * 1.12;
-    const totalHeight = lines.length * lineHeight;
 
-    if (totalHeight <= h - 8) {
+    if (lines.length * lineHeight <= h - 8) {
       break;
     }
 
@@ -424,7 +447,7 @@ async function generate() {
   canvas.width = W;
   canvas.height = H;
 
-  setMessage("Kép készítése…");
+  setMessage("Automatikus elrendezés készítése…");
 
   const layout = createLayout(cosmetics, cols);
   const placements = layout.placements;
@@ -438,12 +461,21 @@ async function generate() {
   const availableW = W - margin * 2;
   const availableH = H - margin * 2;
 
-  const cellW =
+  // Négyzetes rácscellák
+  const widthCell =
     (availableW - gap * (cols - 1)) / cols;
 
-  // Az oszlopmagasságok alapján automatikus méretezés
-  const unitH =
+  const heightCell =
     (availableH - gap * (rows - 1)) / rows;
+
+  const cellSize = Math.min(widthCell, heightCell);
+
+  // Középre igazítás
+  const gridW = cols * cellSize + (cols - 1) * gap;
+  const gridH = rows * cellSize + (rows - 1) * gap;
+
+  const offsetX = (W - gridW) / 2;
+  const offsetY = (H - gridH) / 2;
 
   // Háttér
   ctx.fillStyle = "#101010";
@@ -453,17 +485,17 @@ async function generate() {
     const item = placement.item;
 
     const x =
-      margin + placement.col * (cellW + gap);
+      offsetX + placement.col * (cellSize + gap);
 
     const y =
-      margin + placement.row * (unitH + gap);
+      offsetY + placement.row * (cellSize + gap);
 
     const cardW =
-      placement.colSpan * cellW +
+      placement.colSpan * cellSize +
       (placement.colSpan - 1) * gap;
 
     const cardH =
-      placement.rowSpan * unitH +
+      placement.rowSpan * cellSize +
       (placement.rowSpan - 1) * gap;
 
     // Fortnite háttérszínek
@@ -497,18 +529,17 @@ async function generate() {
     // Kép betöltése
     const img = await loadImage(item.image);
 
-    // Felirat magassága
     const nameHeight = Math.min(
-      Math.max(44, cardH * 0.18),
+      Math.max(46, cardH * 0.16),
       88
     );
 
     const imageAreaHeight = cardH - nameHeight;
 
-    // Kép arányos megjelenítése
+    // Kép megjelenítése
     if (img && imageAreaHeight > 0) {
-      const maxW = cardW * 0.96;
-      const maxH = imageAreaHeight * 0.96;
+      const maxW = cardW * 0.97;
+      const maxH = imageAreaHeight * 0.97;
 
       const scale = Math.min(
         maxW / img.width,
@@ -538,7 +569,6 @@ async function generate() {
       nameHeight
     );
 
-    // Felirat
     drawLabel(
       ctx,
       item,
