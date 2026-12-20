@@ -253,8 +253,64 @@ function loadImage(url) {
   });
 }
 
-// Szöveg automatikus több sorba rendezése
-function wrapText(ctx, text, maxWidth, maxLines) {
+// Automatikus, kiegyensúlyozott mozaikelrendezés
+function createLayout(items, cols) {
+  const columnHeights = Array(cols).fill(0);
+  const placements = [];
+
+  // A bundle-ök először kapnak helyet
+  const sortedItems = [...items].sort(
+    (a, b) => Number(b.isBundle) - Number(a.isBundle)
+  );
+
+  for (const item of sortedItems) {
+    const colSpan = item.isBundle ? 2 : 1;
+    const rowSpan = item.isBundle ? 2 : 1;
+
+    let bestCol = 0;
+    let bestRow = Infinity;
+    let bestScore = Infinity;
+
+    // Megkeressük a legalacsonyabb szabad helyet
+    for (let col = 0; col <= cols - colSpan; col++) {
+      const row = Math.max(
+        ...columnHeights.slice(col, col + colSpan)
+      );
+
+      const unevenness =
+        Math.max(...columnHeights.slice(col, col + colSpan)) -
+        Math.min(...columnHeights.slice(col, col + colSpan));
+
+      const score = row * 100 + unevenness * 10 + col * 0.001;
+
+      if (score < bestScore) {
+        bestScore = score;
+        bestCol = col;
+        bestRow = row;
+      }
+    }
+
+    placements.push({
+      item,
+      col: bestCol,
+      row: bestRow,
+      colSpan,
+      rowSpan
+    });
+
+    for (let c = bestCol; c < bestCol + colSpan; c++) {
+      columnHeights[c] = bestRow + rowSpan;
+    }
+  }
+
+  return {
+    placements,
+    maxRows: Math.max(...columnHeights)
+  };
+}
+
+// Hosszú szavak tördelése is, levágás nélkül
+function wrapText(ctx, text, maxWidth) {
   const words = String(text).split(/\s+/);
   const lines = [];
   let line = "";
@@ -264,119 +320,89 @@ function wrapText(ctx, text, maxWidth, maxLines) {
 
     if (ctx.measureText(test).width <= maxWidth) {
       line = test;
-    } else {
-      if (line) {
-        lines.push(line);
-        line = word;
-      } else {
-        lines.push(word);
+      continue;
+    }
+
+    if (line) {
+      lines.push(line);
+      line = "";
+    }
+
+    // Ha egyetlen szó túl hosszú, karakterenként törjük
+    if (ctx.measureText(word).width > maxWidth) {
+      let part = "";
+
+      for (const char of word) {
+        const testPart = part + char;
+
+        if (
+          ctx.measureText(testPart).width <= maxWidth ||
+          !part
+        ) {
+          part = testPart;
+        } else {
+          lines.push(part);
+          part = char;
+        }
       }
+
+      line = part;
+    } else {
+      line = word;
     }
   }
 
   if (line) lines.push(line);
 
-  if (lines.length > maxLines) {
-    const visible = lines.slice(0, maxLines);
-    let last = visible[maxLines - 1];
-
-    while (
-      ctx.measureText(last + "…").width > maxWidth &&
-      last.length > 2
-    ) {
-      last = last.slice(0, -1);
-    }
-
-    visible[maxLines - 1] = last.trim() + "…";
-    return visible;
-  }
-
   return lines;
 }
 
-// Automatikus mozaikelrendezés
-function createLayout(items, cols) {
-  const occupied = [];
-  const placements = [];
+function drawLabel(ctx, item, x, y, w, h) {
+  const maxWidth = w - 16;
 
-  function isFree(row, col, rowSpan, colSpan) {
-    for (let r = row; r < row + rowSpan; r++) {
-      for (let c = col; c < col + colSpan; c++) {
-        if (c >= cols || (occupied[r] && occupied[r][c])) {
-          return false;
-        }
-      }
+  let fontSize = item.isBundle ? 25 : 19;
+  const minFontSize = 9;
+
+  let lines = [];
+
+  // Addig csökkentjük a betűméretet, amíg elfér
+  while (fontSize >= minFontSize) {
+    ctx.font = `bold ${fontSize}px Arial`;
+
+    lines = wrapText(
+      ctx,
+      item.name || "Unknown",
+      maxWidth
+    );
+
+    const lineHeight = fontSize * 1.12;
+    const totalHeight = lines.length * lineHeight;
+
+    if (totalHeight <= h - 8) {
+      break;
     }
 
-    return true;
+    fontSize--;
   }
 
-  function occupy(row, col, rowSpan, colSpan) {
-    for (let r = row; r < row + rowSpan; r++) {
-      if (!occupied[r]) occupied[r] = [];
+  ctx.font = `bold ${fontSize}px Arial`;
+  ctx.fillStyle = "#ffffff";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
 
-      for (let c = col; c < col + colSpan; c++) {
-        occupied[r][c] = true;
-      }
-    }
-  }
+  const lineHeight = fontSize * 1.12;
+  const totalHeight = lines.length * lineHeight;
 
-  // Nagy kártyák előre, hogy a mozaik kiegyensúlyozottabb legyen
-  const sortedItems = [...items].sort((a, b) => {
-    return Number(b.isBundle) - Number(a.isBundle);
+  lines.forEach((line, index) => {
+    ctx.fillText(
+      line,
+      x + w / 2,
+      y + h / 2 -
+        totalHeight / 2 +
+        lineHeight * (index + 0.5),
+      maxWidth
+    );
   });
-
-  for (const item of sortedItems) {
-    const colSpan = item.isBundle ? 2 : 1;
-    const rowSpan = item.isBundle ? 2 : 1;
-
-    let bestPosition = null;
-    let bestScore = Infinity;
-
-    // Megkeressük a legjobb szabad helyet
-    for (let row = 0; row < items.length * 2; row++) {
-      for (let col = 0; col <= cols - colSpan; col++) {
-        if (!isFree(row, col, rowSpan, colSpan)) continue;
-
-        const bottom = row + rowSpan;
-
-        // A legalacsonyabb elhelyezés előnyben
-        // Az oszlopok közötti egyensúly is számít
-        const score = bottom * 100 + col * 0.01;
-
-        if (score < bestScore) {
-          bestScore = score;
-          bestPosition = { row, col };
-        }
-      }
-
-      if (bestPosition && row > bestPosition.row + 1) {
-        break;
-      }
-    }
-
-    if (!bestPosition) continue;
-
-    const { row, col } = bestPosition;
-
-    occupy(row, col, rowSpan, colSpan);
-
-    placements.push({
-      item,
-      row,
-      col,
-      rowSpan,
-      colSpan
-    });
-  }
-
-  const rows = occupied.length;
-
-  return {
-    placements,
-    rows,
-    cols
-  };
 }
 
 async function generate() {
@@ -398,39 +424,46 @@ async function generate() {
   canvas.width = W;
   canvas.height = H;
 
-  // Automatikus elrendezés
+  setMessage("Kép készítése…");
+
   const layout = createLayout(cosmetics, cols);
   const placements = layout.placements;
-  const rows = layout.rows;
+  const rows = layout.maxRows;
 
   if (!rows || !placements.length) {
     setMessage("Nem sikerült elrendezni a tárgyakat.", true);
     return;
   }
 
-  const cellW =
-    (W - margin * 2 - gap * (cols - 1)) / cols;
+  const availableW = W - margin * 2;
+  const availableH = H - margin * 2;
 
-  const cellH =
-    (H - margin * 2 - gap * (rows - 1)) / rows;
+  const cellW =
+    (availableW - gap * (cols - 1)) / cols;
+
+  // Az oszlopmagasságok alapján automatikus méretezés
+  const unitH =
+    (availableH - gap * (rows - 1)) / rows;
 
   // Háttér
   ctx.fillStyle = "#101010";
   ctx.fillRect(0, 0, W, H);
 
-  // Kártyák rajzolása
   for (const placement of placements) {
     const item = placement.item;
 
-    const x = margin + placement.col * (cellW + gap);
-    const y = margin + placement.row * (cellH + gap);
+    const x =
+      margin + placement.col * (cellW + gap);
+
+    const y =
+      margin + placement.row * (unitH + gap);
 
     const cardW =
       placement.colSpan * cellW +
       (placement.colSpan - 1) * gap;
 
     const cardH =
-      placement.rowSpan * cellH +
+      placement.rowSpan * unitH +
       (placement.rowSpan - 1) * gap;
 
     // Fortnite háttérszínek
@@ -464,15 +497,15 @@ async function generate() {
     // Kép betöltése
     const img = await loadImage(item.image);
 
-    // Felirat területe
+    // Felirat magassága
     const nameHeight = Math.min(
-      Math.max(48, cardH * 0.17),
-      84
+      Math.max(44, cardH * 0.18),
+      88
     );
 
     const imageAreaHeight = cardH - nameHeight;
 
-    // Kép méretezése torzítás nélkül
+    // Kép arányos megjelenítése
     if (img && imageAreaHeight > 0) {
       const maxW = cardW * 0.96;
       const maxH = imageAreaHeight * 0.96;
@@ -506,65 +539,22 @@ async function generate() {
     );
 
     // Felirat
-    ctx.fillStyle = "#ffffff";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-
-    let fontSize = Math.min(
-      item.isBundle ? 25 : 19,
-      Math.max(11, cardW / 7),
-      Math.max(11, nameHeight * 0.38)
+    drawLabel(
+      ctx,
+      item,
+      x,
+      labelY,
+      cardW,
+      nameHeight
     );
 
-    const maxTextWidth = cardW - 14;
-    const maxLines = nameHeight >= 55 ? 2 : 1;
-
-    let lines = [];
-
-    while (fontSize >= 10) {
-      ctx.font = `bold ${fontSize}px Arial`;
-
-      lines = wrapText(
-        ctx,
-        item.name || "Unknown",
-        maxTextWidth,
-        maxLines
-      );
-
-      if (
-        lines.every(line =>
-          ctx.measureText(line).width <= maxTextWidth
-        )
-      ) {
-        break;
-      }
-
-      fontSize--;
-    }
-
-    ctx.font = `bold ${fontSize}px Arial`;
-
-    const lineHeight = fontSize * 1.15;
-    const totalHeight = lines.length * lineHeight;
-
-    lines.forEach((line, index) => {
-      ctx.fillText(
-        line,
-        x + cardW / 2,
-        labelY + nameHeight / 2 -
-          totalHeight / 2 +
-          lineHeight * (index + 0.5),
-        maxTextWidth
-      );
-    });
-
     // Finom keret
-    ctx.strokeStyle = "rgba(255,255,255,0.13)";
+    ctx.strokeStyle = "rgba(255,255,255,0.14)";
     ctx.lineWidth = 1;
     ctx.strokeRect(x, y, cardW, cardH);
   }
 
-  // PNG mentése
+  // PNG mentése és megosztása
   const link = $("download");
 
   canvas.toBlob(async (blob) => {
