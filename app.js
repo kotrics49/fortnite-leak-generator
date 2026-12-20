@@ -257,19 +257,25 @@ function loadImage(url) {
   });
 }
 
+// Lekerekített téglalap
+function roundedRect(ctx, x, y, w, h, radius) {
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, radius);
+}
+
 // Automatikus mozaikelrendezés
 function createLayout(items, cols) {
   const occupied = [];
   const placements = [];
 
   const sortedItems = [...items].sort((a, b) => {
-    const getPriority = item => {
+    const priority = item => {
       if (item.isBundle) return 3;
       if (item.isSkin) return 2;
       return 1;
     };
 
-    return getPriority(b) - getPriority(a);
+    return priority(b) - priority(a);
   });
 
   function isFree(row, col, rowSpan, colSpan) {
@@ -384,6 +390,41 @@ function wrapText(ctx, text, maxWidth) {
   return lines;
 }
 
+// Dátum a kép tetején
+function drawHeader(ctx, W) {
+  const now = new Date();
+
+  const weekday = new Intl.DateTimeFormat("hu-HU", {
+    weekday: "long"
+  }).format(now);
+
+  const date = new Intl.DateTimeFormat("hu-HU", {
+    year: "numeric",
+    month: "long",
+    day: "numeric"
+  }).format(now);
+
+  const heading =
+    `${weekday.toLocaleUpperCase("hu-HU")}  •  ${date.toLocaleUpperCase("hu-HU")}`;
+
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+
+  ctx.fillStyle = "rgba(255,255,255,0.95)";
+  ctx.font = "bold 23px Arial";
+
+  ctx.fillText(heading, W / 2, 29);
+
+  // Finom elválasztó vonal
+  ctx.strokeStyle = "rgba(255,255,255,0.18)";
+  ctx.lineWidth = 1;
+
+  ctx.beginPath();
+  ctx.moveTo(20, 52);
+  ctx.lineTo(W - 20, 52);
+  ctx.stroke();
+}
+
 // Felirat rajzolása
 function drawLabel(ctx, item, x, y, w, h) {
   const maxWidth = w - 14;
@@ -424,6 +465,25 @@ function drawLabel(ctx, item, x, y, w, h) {
   });
 }
 
+// ZLTRI vízjel a tárgynév felett, bal oldalon
+function drawWatermark(ctx, x, y, w, imageAreaHeight) {
+  ctx.save();
+
+  ctx.globalAlpha = 0.25;
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "bold 17px Arial";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "bottom";
+
+  ctx.fillText(
+    "ZLTRI",
+    x + 12,
+    y + imageAreaHeight - 10
+  );
+
+  ctx.restore();
+}
+
 async function generate() {
   if (!cosmetics.length) {
     setMessage("Először kérd le az Item Shopot!", true);
@@ -440,10 +500,13 @@ async function generate() {
   const gap = 6;
   const cols = 6;
 
+  const headerHeight = 62;
+  const radius = 12;
+
   canvas.width = W;
   canvas.height = H;
 
-  setMessage("Automatikus elrendezés készítése…");
+  setMessage("Kép készítése…");
 
   const layout = createLayout(cosmetics, cols);
   const placements = layout.placements;
@@ -455,7 +518,7 @@ async function generate() {
   }
 
   const availableW = W - margin * 2;
-  const availableH = H - margin * 2;
+  const availableH = H - margin * 2 - headerHeight;
 
   const widthCell =
     (availableW - gap * (cols - 1)) / cols;
@@ -469,11 +532,16 @@ async function generate() {
   const gridH = rows * cellSize + (rows - 1) * gap;
 
   const offsetX = (W - gridW) / 2;
-  const offsetY = (H - gridH) / 2;
+  const offsetY =
+    headerHeight + margin +
+    (availableH - gridH) / 2;
 
   // Háttér
   ctx.fillStyle = "#101010";
   ctx.fillRect(0, 0, W, H);
+
+  // Felső dátum
+  drawHeader(ctx, W);
 
   for (const placement of placements) {
     const item = placement.item;
@@ -504,6 +572,8 @@ async function generate() {
     const color2 = toColor(colors.color2);
     const color3 = toColor(colors.color3);
 
+    let background = item.color || "#64748b";
+
     if (color1 && color2) {
       const gradient = ctx.createLinearGradient(
         x, y, x, y + cardH
@@ -513,11 +583,16 @@ async function generate() {
       gradient.addColorStop(0.5, color2);
       gradient.addColorStop(1, color3 || color2);
 
-      ctx.fillStyle = gradient;
-    } else {
-      ctx.fillStyle = item.color || "#64748b";
+      background = gradient;
     }
 
+    // Lekerekített kártya és képek vágása a kártya széléhez
+    ctx.save();
+
+    roundedRect(ctx, x, y, cardW, cardH, radius);
+    ctx.clip();
+
+    ctx.fillStyle = background;
     ctx.fillRect(x, y, cardW, cardH);
 
     // Kép betöltése
@@ -532,8 +607,12 @@ async function generate() {
 
     // Kép teljes megjelenítése biztonsági margóval
     if (img && imageAreaHeight > 0) {
-      const imagePaddingX = cardW * 0.06;
-      const imagePaddingY = Math.max(12, imageAreaHeight * 0.06);
+      const imagePaddingX = cardW * 0.08;
+
+      // Skineknél még több helyet hagyunk a lábaknak
+      const imagePaddingY = item.isSkin
+        ? Math.max(22, imageAreaHeight * 0.10)
+        : Math.max(16, imageAreaHeight * 0.08);
 
       const maxW = cardW - imagePaddingX * 2;
       const maxH = imageAreaHeight - imagePaddingY * 2;
@@ -560,10 +639,13 @@ async function generate() {
       );
     }
 
-    // Felirat háttere
+    // ZLTRI vízjel a tárgynév felett
+    drawWatermark(ctx, x, y, cardW, imageAreaHeight);
+
+    // Tárgynév háttere
     const labelY = y + cardH - nameHeight;
 
-    ctx.fillStyle = "rgba(0,0,0,0.78)";
+    ctx.fillStyle = "rgba(0,0,0,0.80)";
     ctx.fillRect(
       x,
       labelY,
@@ -580,10 +662,17 @@ async function generate() {
       nameHeight
     );
 
-    // Finom keret
-    ctx.strokeStyle = "rgba(255,255,255,0.14)";
-    ctx.lineWidth = 1;
-    ctx.strokeRect(x, y, cardW, cardH);
+    ctx.restore();
+
+    // Lekerekített keret
+    ctx.save();
+
+    roundedRect(ctx, x, y, cardW, cardH, radius);
+    ctx.strokeStyle = "rgba(255,255,255,0.20)";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.restore();
   }
 
   // PNG mentése és megosztása
