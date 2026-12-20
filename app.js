@@ -9,6 +9,12 @@ function setMessage(text, bad = false) {
   $("message").style.color = bad ? "#ff9a9a" : "#9ba5bb";
 }
 
+function pickImage(item) {
+  const images = item.images || {};
+  return images.icon || images.smallIcon || images.featured ||
+    images.other || images.large || "";
+}
+
 function normalize(data) {
   const entries = data?.data?.entries || [];
 
@@ -69,6 +75,7 @@ function normalize(data) {
       allItems.push(...(entry[group] || []));
     }
 
+    // Bundle
     if (entry.bundle) {
       const bundle = entry.bundle;
       const firstItem = allItems[0];
@@ -100,6 +107,7 @@ function normalize(data) {
       continue;
     }
 
+    // Önálló tárgyak
     for (const item of allItems) {
       if (!item.id || bundleItemIds.has(item.id)) continue;
       if (added.has(item.id)) continue;
@@ -249,25 +257,19 @@ function loadImage(url) {
   });
 }
 
-// Lekerekített téglalap
-function roundedRect(ctx, x, y, w, h, radius) {
-  ctx.beginPath();
-  ctx.roundRect(x, y, w, h, radius);
-}
-
 // Automatikus mozaikelrendezés
 function createLayout(items, cols) {
   const occupied = [];
   const placements = [];
 
   const sortedItems = [...items].sort((a, b) => {
-    const priority = item => {
+    const getPriority = item => {
       if (item.isBundle) return 3;
       if (item.isSkin) return 2;
       return 1;
     };
 
-    return priority(b) - priority(a);
+    return getPriority(b) - getPriority(a);
   });
 
   function isFree(row, col, rowSpan, colSpan) {
@@ -293,9 +295,6 @@ function createLayout(items, cols) {
   }
 
   for (const item of sortedItems) {
-    // Bundle: 2x2
-    // Skin: 2x3
-    // Egyéb tárgy: 1x1
     const colSpan = item.isBundle || item.isSkin ? 2 : 1;
     const rowSpan = item.isSkin ? 3 : item.isBundle ? 2 : 1;
 
@@ -385,57 +384,6 @@ function wrapText(ctx, text, maxWidth) {
   return lines;
 }
 
-// Dátum a kép tetején
-function drawHeader(ctx, W) {
-  const now = new Date();
-
-  const weekday = new Intl.DateTimeFormat("hu-HU", {
-    weekday: "long"
-  }).format(now);
-
-  const date = new Intl.DateTimeFormat("hu-HU", {
-    year: "numeric",
-    month: "long",
-    day: "numeric"
-  }).format(now);
-
-  const heading =
-    `${weekday.toLocaleUpperCase("hu-HU")}  •  ${date.toLocaleUpperCase("hu-HU")}`;
-
-  ctx.save();
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillStyle = "#ffffff";
-  ctx.font = "bold 23px Arial";
-
-  ctx.fillText(heading, W / 2, 30);
-
-  ctx.strokeStyle = "rgba(255,255,255,0.22)";
-  ctx.lineWidth = 1;
-
-  ctx.beginPath();
-  ctx.moveTo(20, 54);
-  ctx.lineTo(W - 20, 54);
-  ctx.stroke();
-
-  ctx.restore();
-}
-
-// ZLTRI vízjel a tárgynév felett, bal oldalon
-function drawWatermark(ctx, x, y, w) {
-  ctx.save();
-
-  ctx.globalAlpha = 0.25;
-  ctx.fillStyle = "#ffffff";
-  ctx.font = "bold 15px Arial";
-  ctx.textAlign = "left";
-  ctx.textBaseline = "bottom";
-
-  ctx.fillText("ZLTRI", x + 12, y - 8);
-
-  ctx.restore();
-}
-
 // Felirat rajzolása
 function drawLabel(ctx, item, x, y, w, h) {
   const maxWidth = w - 14;
@@ -445,12 +393,7 @@ function drawLabel(ctx, item, x, y, w, h) {
 
   while (fontSize >= 9) {
     ctx.font = `bold ${fontSize}px Arial`;
-
-    lines = wrapText(
-      ctx,
-      item.name || "Unknown",
-      maxWidth
-    );
+    lines = wrapText(ctx, item.name || "Unknown", maxWidth);
 
     const lineHeight = fontSize * 1.12;
 
@@ -493,11 +436,9 @@ async function generate() {
   const W = 1080;
   const H = 1350;
 
-  const margin = 14;
+  const margin = 16;
   const gap = 6;
   const cols = 6;
-  const headerHeight = 66;
-  const radius = 12;
 
   canvas.width = W;
   canvas.height = H;
@@ -514,39 +455,41 @@ async function generate() {
   }
 
   const availableW = W - margin * 2;
-  const availableH = H - headerHeight - margin * 2;
+  const availableH = H - margin * 2;
 
-  // A teljes szélességet és magasságot kitöltő cellák
-  const cellW =
+  const widthCell =
     (availableW - gap * (cols - 1)) / cols;
 
-  const cellH =
+  const heightCell =
     (availableH - gap * (rows - 1)) / rows;
+
+  const cellSize = Math.min(widthCell, heightCell);
+
+  const gridW = cols * cellSize + (cols - 1) * gap;
+  const gridH = rows * cellSize + (rows - 1) * gap;
+
+  const offsetX = (W - gridW) / 2;
+  const offsetY = (H - gridH) / 2;
 
   // Háttér
   ctx.fillStyle = "#101010";
   ctx.fillRect(0, 0, W, H);
 
-  // Dátum fejléc
-  drawHeader(ctx, W);
-
-  // Kártyák rajzolása
   for (const placement of placements) {
     const item = placement.item;
 
     const x =
-      margin + placement.col * (cellW + gap);
+      offsetX + placement.col * (cellSize + gap);
 
     const y =
-      headerHeight + margin +
-      placement.row * (cellH + gap);
+      offsetY + placement.row * (cellSize + gap);
 
     const cardW =
-      placement.colSpan * cellW +
+      placement.colSpan * cellSize +
       (placement.colSpan - 1) * gap;
 
     const cardH =
-      placement.rowSpan * cellH +
+      placement.rowSpan * cellSize +
       (placement.rowSpan - 1) * gap;
 
     // Fortnite háttérszínek
@@ -561,8 +504,6 @@ async function generate() {
     const color2 = toColor(colors.color2);
     const color3 = toColor(colors.color3);
 
-    let background = item.color || "#64748b";
-
     if (color1 && color2) {
       const gradient = ctx.createLinearGradient(
         x, y, x, y + cardH
@@ -572,16 +513,11 @@ async function generate() {
       gradient.addColorStop(0.5, color2);
       gradient.addColorStop(1, color3 || color2);
 
-      background = gradient;
+      ctx.fillStyle = gradient;
+    } else {
+      ctx.fillStyle = item.color || "#64748b";
     }
 
-    // Lekerekített kártya
-    ctx.save();
-
-    roundedRect(ctx, x, y, cardW, cardH, radius);
-    ctx.clip();
-
-    ctx.fillStyle = background;
     ctx.fillRect(x, y, cardW, cardH);
 
     // Kép betöltése
@@ -594,13 +530,10 @@ async function generate() {
 
     const imageAreaHeight = cardH - nameHeight;
 
-    // Teljes kép megjelenítése biztonsági margóval
+    // Kép teljes megjelenítése biztonsági margóval
     if (img && imageAreaHeight > 0) {
-      const imagePaddingX = cardW * 0.08;
-
-      const imagePaddingY = item.isSkin
-        ? Math.max(22, imageAreaHeight * 0.10)
-        : Math.max(16, imageAreaHeight * 0.08);
+      const imagePaddingX = cardW * 0.06;
+      const imagePaddingY = Math.max(12, imageAreaHeight * 0.06);
 
       const maxW = cardW - imagePaddingX * 2;
       const maxH = imageAreaHeight - imagePaddingY * 2;
@@ -618,19 +551,26 @@ async function generate() {
         y + imagePaddingY +
         (maxH - ih) / 2;
 
-      ctx.drawImage(img, imageX, imageY, iw, ih);
+      ctx.drawImage(
+        img,
+        imageX,
+        imageY,
+        iw,
+        ih
+      );
     }
 
-    // Tárgynév háttere
+    // Felirat háttere
     const labelY = y + cardH - nameHeight;
 
-    ctx.fillStyle = "rgba(0,0,0,0.80)";
-    ctx.fillRect(x, labelY, cardW, nameHeight);
+    ctx.fillStyle = "rgba(0,0,0,0.78)";
+    ctx.fillRect(
+      x,
+      labelY,
+      cardW,
+      nameHeight
+    );
 
-    // Vízjel közvetlenül a tárgynév felett
-    drawWatermark(ctx, x, labelY, cardW);
-
-    // Tárgynév
     drawLabel(
       ctx,
       item,
@@ -640,17 +580,10 @@ async function generate() {
       nameHeight
     );
 
-    ctx.restore();
-
-    // Lekerekített keret
-    ctx.save();
-
-    roundedRect(ctx, x, y, cardW, cardH, radius);
-    ctx.strokeStyle = "rgba(255,255,255,0.20)";
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-
-    ctx.restore();
+    // Finom keret
+    ctx.strokeStyle = "rgba(255,255,255,0.14)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x, y, cardW, cardH);
   }
 
   // PNG mentése és megosztása
