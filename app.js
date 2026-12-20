@@ -1,3 +1,4 @@
+
 const API_URL = "https://fortnite-api.com/v2/shop?language=en";
 const $ = (id) => document.getElementById(id);
 
@@ -11,7 +12,7 @@ function setMessage(text, bad = false) {
 function pickImage(item) {
   const images = item.images || {};
   return images.icon || images.smallIcon || images.featured ||
-         images.other || images.large || "";
+    images.other || images.large || "";
 }
 
 function normalize(data) {
@@ -22,18 +23,12 @@ function normalize(data) {
   }
 
   const itemGroups = [
-    "brItems",
-    "tracks",
-    "instruments",
-    "cars",
-    "legoKits",
-    "beans",
-    "jamTracks"
+    "brItems", "tracks", "instruments", "cars",
+    "legoKits", "beans", "jamTracks"
   ];
 
   const bundleItemIds = new Set();
 
-  // Bundle-ökben szereplő tárgyak összegyűjtése
   for (const entry of entries) {
     if (entry.bundle) {
       for (const group of itemGroups) {
@@ -45,13 +40,8 @@ function normalize(data) {
   }
 
   function getColor(item) {
-    const rarity = (
-      item.rarity?.value || "common"
-    ).toLowerCase();
-
-    const series = (
-      item.series?.value || ""
-    ).toLowerCase();
+    const rarity = (item.rarity?.value || "common").toLowerCase();
+    const series = (item.series?.value || "").toLowerCase();
 
     if (series.includes("marvel")) return "#d52d43";
     if (series.includes("dc")) return "#2774c9";
@@ -80,7 +70,6 @@ function normalize(data) {
       allItems.push(...(entry[group] || []));
     }
 
-    // Bundle egyetlen csempén
     if (entry.bundle) {
       const bundle = entry.bundle;
       const firstItem = allItems[0];
@@ -98,20 +87,19 @@ function normalize(data) {
           added.add(id);
 
           result.push({
-  id,
-  name: bundle.name || "Bundle",
-  image,
-  color: firstItem ? getColor(firstItem) : "#a34be8",
-  shopColors: entry.colors || null,
-  isBundle: true
-});
+            id,
+            name: bundle.name || "Bundle",
+            image,
+            color: firstItem ? getColor(firstItem) : "#a34be8",
+            shopColors: entry.colors || null,
+            isBundle: true
+          });
         }
       }
 
       continue;
     }
 
-    // Önálló tárgyak
     for (const item of allItems) {
       if (!item.id || bundleItemIds.has(item.id)) continue;
       if (added.has(item.id)) continue;
@@ -127,15 +115,16 @@ function normalize(data) {
       added.add(item.id);
 
       result.push({
-  id: item.id,
-  name: item.name,
-  image,
-  color: getColor(item),
-  shopColors: entry.colors || null,
-  isBundle: false
-});
+        id: item.id,
+        name: item.name,
+        image,
+        color: getColor(item),
+        shopColors: entry.colors || null,
+        isBundle: false
+      });
+    }
   }
-}
+
   if (!result.length) {
     throw new Error("Nem sikerült feldolgozni a shop ajánlatait.");
   }
@@ -190,32 +179,32 @@ async function fetchCosmetics() {
     const json = await res.json();
     const allCosmetics = normalize(json);
 
-const storageKey = "fortniteShopDailyHistory";
-const today = new Date().toLocaleDateString("sv-SE");
+    const storageKey = "fortniteShopDailyHistory";
+    const today = new Date().toLocaleDateString("sv-SE");
 
-let saved = JSON.parse(localStorage.getItem(storageKey) || "null");
+    let saved = JSON.parse(localStorage.getItem(storageKey) || "null");
 
-if (!saved || saved.date !== today) {
-    const previousIds = new Set(saved?.ids || []);
+    if (!saved || saved.date !== today) {
+      const previousIds = new Set(saved?.ids || []);
 
-    const newItems = saved
+      const newItems = saved
         ? allCosmetics.filter(item => !previousIds.has(String(item.id)))
         : allCosmetics;
 
-    saved = {
+      saved = {
         date: today,
         ids: allCosmetics.map(item => String(item.id)),
         newIds: newItems.map(item => String(item.id))
-    };
+      };
 
-    localStorage.setItem(storageKey, JSON.stringify(saved));
-}
+      localStorage.setItem(storageKey, JSON.stringify(saved));
+    }
 
-const newIds = new Set(saved.newIds || []);
+    const newIds = new Set(saved.newIds || []);
 
-cosmetics = allCosmetics.filter(item =>
-    newIds.has(String(item.id))
-);
+    cosmetics = allCosmetics.filter(item =>
+      newIds.has(String(item.id))
+    );
 
     $("totalCount").textContent = cosmetics.length;
     $("outfitCount").textContent = "—";
@@ -238,13 +227,6 @@ cosmetics = allCosmetics.filter(item =>
   }
 }
 
-function roundedRect(ctx, x, y, w, h, r, fill) {
-  ctx.beginPath();
-  ctx.roundRect(x, y, w, h, r);
-  ctx.fillStyle = fill;
-  ctx.fill();
-}
-
 function loadImage(url) {
   return new Promise(resolve => {
     const img = new Image();
@@ -255,6 +237,43 @@ function loadImage(url) {
   });
 }
 
+// Többsoros felirat készítése
+function wrapText(ctx, text, maxWidth, maxLines) {
+  const words = String(text).split(/\s+/);
+  const lines = [];
+  let line = "";
+
+  for (const word of words) {
+    const test = line ? line + " " + word : word;
+
+    if (ctx.measureText(test).width <= maxWidth) {
+      line = test;
+    } else {
+      if (line) lines.push(line);
+      line = word;
+    }
+  }
+
+  if (line) lines.push(line);
+
+  if (lines.length > maxLines) {
+    const visible = lines.slice(0, maxLines);
+    let last = visible[maxLines - 1];
+
+    while (
+      ctx.measureText(last + "…").width > maxWidth &&
+      last.length > 2
+    ) {
+      last = last.slice(0, -1);
+    }
+
+    visible[maxLines - 1] = last.trim() + "…";
+    return visible;
+  }
+
+  return lines;
+}
+
 async function generate() {
   if (!cosmetics.length) return;
 
@@ -263,14 +282,15 @@ async function generate() {
 
   const W = 1080;
   const H = 1350;
-  const margin = 20;
-  const gap = 8;
+
+  // Finomított elrendezés
+  const margin = 16;
+  const gap = 6;
   const cols = 8;
 
   canvas.width = W;
   canvas.height = H;
 
-  // Mozaikos elrendezés
   const occupied = [];
   const placements = [];
 
@@ -295,6 +315,7 @@ async function generate() {
     }
   }
 
+  // Mozaikos elhelyezés
   for (const item of cosmetics) {
     const colSpan = item.isBundle ? 2 : 1;
     const rowSpan = item.isBundle ? 2 : 1;
@@ -322,24 +343,30 @@ async function generate() {
   }
 
   const rows = occupied.length;
-  const cellW = (W - margin * 2 - gap * (cols - 1)) / cols;
-  const cellH = (H - margin * 2 - gap * (rows - 1)) / rows;
+
+  const cellW =
+    (W - margin * 2 - gap * (cols - 1)) / cols;
+
+  const cellH =
+    (H - margin * 2 - gap * (rows - 1)) / rows;
 
   // Háttér
-  ctx.fillStyle = "#111111";
+  ctx.fillStyle = "#101010";
   ctx.fillRect(0, 0, W, H);
 
-  // Kártyák rajzolása
+  // Kártyák
   for (const placement of placements) {
     const item = placement.item;
 
     const x = margin + placement.col * (cellW + gap);
     const y = margin + placement.row * (cellH + gap);
 
-    const cardW = placement.colSpan * cellW +
+    const cardW =
+      placement.colSpan * cellW +
       (placement.colSpan - 1) * gap;
 
-    const cardH = placement.rowSpan * cellH +
+    const cardH =
+      placement.rowSpan * cellH +
       (placement.rowSpan - 1) * gap;
 
     // Fortnite háttérszínek
@@ -370,15 +397,21 @@ async function generate() {
 
     ctx.fillRect(x, y, cardW, cardH);
 
-    // Tárgy képe
+    // Kép betöltése
     const img = await loadImage(item.image);
 
-    const nameHeight = Math.max(25, cardH * 0.19);
+    // Felirat területe
+    const nameHeight = Math.max(
+      48,
+      Math.min(cardH * 0.18, 82)
+    );
+
     const imageAreaHeight = cardH - nameHeight;
 
+    // Tárgykép nagyobb megjelenítése
     if (img) {
-      const maxW = cardW * 0.94;
-      const maxH = imageAreaHeight * 0.94;
+      const maxW = cardW * 0.97;
+      const maxH = imageAreaHeight * 0.97;
 
       const scale = Math.min(
         maxW / img.width,
@@ -397,54 +430,75 @@ async function generate() {
       );
     }
 
-    // Név háttere
-    ctx.fillStyle = "rgba(0,0,0,0.75)";
+    // Felirat háttere
+    const labelY = y + cardH - nameHeight;
+
+    ctx.fillStyle = "rgba(0,0,0,0.78)";
     ctx.fillRect(
       x,
-      y + cardH - nameHeight,
+      labelY,
       cardW,
       nameHeight
     );
 
-    // Név
+    // Felirat beállításai
     ctx.fillStyle = "#ffffff";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
 
     let fontSize = Math.min(
-      22,
-      Math.max(11, cardW / 8),
-      Math.max(11, nameHeight * 0.48)
+      item.isBundle ? 25 : 19,
+      Math.max(12, cardW / 7),
+      Math.max(12, nameHeight * 0.42)
     );
+
+    const maxTextWidth = cardW - 12;
+    const maxLines = nameHeight >= 60 ? 2 : 1;
+
+    let lines = [];
+
+    // Automatikus betűméret-csökkentés
+    while (fontSize >= 10) {
+      ctx.font = `bold ${fontSize}px Arial`;
+      lines = wrapText(
+        ctx,
+        item.name || "Unknown",
+        maxTextWidth,
+        maxLines
+      );
+
+      if (
+        lines.length <= maxLines &&
+        lines.every(line =>
+          ctx.measureText(line).width <= maxTextWidth
+        )
+      ) {
+        break;
+      }
+
+      fontSize--;
+    }
 
     ctx.font = `bold ${fontSize}px Arial`;
 
-    let name = item.name || "Unknown";
+    const lineHeight = fontSize * 1.15;
+    const totalTextHeight = lines.length * lineHeight;
 
-    while (
-      ctx.measureText(name).width > cardW - 8 &&
-      fontSize > 9
-    ) {
-      fontSize--;
-      ctx.font = `bold ${fontSize}px Arial`;
-    }
+    lines.forEach((line, index) => {
+      ctx.fillText(
+        line,
+        x + cardW / 2,
+        labelY + nameHeight / 2 -
+          totalTextHeight / 2 +
+          lineHeight * (index + 0.5),
+        maxTextWidth
+      );
+    });
 
-    if (ctx.measureText(name).width > cardW - 8) {
-      while (
-        ctx.measureText(name + "…").width > cardW - 8 &&
-        name.length > 3
-      ) {
-        name = name.slice(0, -1);
-      }
-
-      name = name.trim() + "…";
-    }
-
-    ctx.fillText(
-      name,
-      x + cardW / 2,
-      y + cardH - nameHeight / 2
-    );
+    // Finom keret a kártyák körül
+    ctx.strokeStyle = "rgba(255,255,255,0.12)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x, y, cardW, cardH);
   }
 
   // PNG mentése és megosztása
