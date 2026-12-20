@@ -9,12 +9,6 @@ function setMessage(text, bad = false) {
   $("message").style.color = bad ? "#ff9a9a" : "#9ba5bb";
 }
 
-function pickImage(item) {
-  const images = item.images || {};
-  return images.icon || images.smallIcon || images.featured ||
-    images.other || images.large || "";
-}
-
 function normalize(data) {
   const entries = data?.data?.entries || [];
 
@@ -75,7 +69,6 @@ function normalize(data) {
       allItems.push(...(entry[group] || []));
     }
 
-    // Bundle
     if (entry.bundle) {
       const bundle = entry.bundle;
       const firstItem = allItems[0];
@@ -107,7 +100,6 @@ function normalize(data) {
       continue;
     }
 
-    // Önálló tárgyak
     for (const item of allItems) {
       if (!item.id || bundleItemIds.has(item.id)) continue;
       if (added.has(item.id)) continue;
@@ -301,6 +293,9 @@ function createLayout(items, cols) {
   }
 
   for (const item of sortedItems) {
+    // Bundle: 2x2
+    // Skin: 2x3
+    // Egyéb tárgy: 1x1
     const colSpan = item.isBundle || item.isSkin ? 2 : 1;
     const rowSpan = item.isSkin ? 3 : item.isBundle ? 2 : 1;
 
@@ -407,22 +402,38 @@ function drawHeader(ctx, W) {
   const heading =
     `${weekday.toLocaleUpperCase("hu-HU")}  •  ${date.toLocaleUpperCase("hu-HU")}`;
 
+  ctx.save();
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-
-  ctx.fillStyle = "rgba(255,255,255,0.95)";
+  ctx.fillStyle = "#ffffff";
   ctx.font = "bold 23px Arial";
 
-  ctx.fillText(heading, W / 2, 29);
+  ctx.fillText(heading, W / 2, 30);
 
-  // Finom elválasztó vonal
-  ctx.strokeStyle = "rgba(255,255,255,0.18)";
+  ctx.strokeStyle = "rgba(255,255,255,0.22)";
   ctx.lineWidth = 1;
 
   ctx.beginPath();
-  ctx.moveTo(20, 52);
-  ctx.lineTo(W - 20, 52);
+  ctx.moveTo(20, 54);
+  ctx.lineTo(W - 20, 54);
   ctx.stroke();
+
+  ctx.restore();
+}
+
+// ZLTRI vízjel a tárgynév felett, bal oldalon
+function drawWatermark(ctx, x, y, w) {
+  ctx.save();
+
+  ctx.globalAlpha = 0.25;
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "bold 15px Arial";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "bottom";
+
+  ctx.fillText("ZLTRI", x + 12, y - 8);
+
+  ctx.restore();
 }
 
 // Felirat rajzolása
@@ -434,7 +445,12 @@ function drawLabel(ctx, item, x, y, w, h) {
 
   while (fontSize >= 9) {
     ctx.font = `bold ${fontSize}px Arial`;
-    lines = wrapText(ctx, item.name || "Unknown", maxWidth);
+
+    lines = wrapText(
+      ctx,
+      item.name || "Unknown",
+      maxWidth
+    );
 
     const lineHeight = fontSize * 1.12;
 
@@ -465,25 +481,6 @@ function drawLabel(ctx, item, x, y, w, h) {
   });
 }
 
-// ZLTRI vízjel a tárgynév felett, bal oldalon
-function drawWatermark(ctx, x, y, w, imageAreaHeight) {
-  ctx.save();
-
-  ctx.globalAlpha = 0.25;
-  ctx.fillStyle = "#ffffff";
-  ctx.font = "bold 17px Arial";
-  ctx.textAlign = "left";
-  ctx.textBaseline = "bottom";
-
-  ctx.fillText(
-    "ZLTRI",
-    x + 12,
-    y + imageAreaHeight - 10
-  );
-
-  ctx.restore();
-}
-
 async function generate() {
   if (!cosmetics.length) {
     setMessage("Először kérd le az Item Shopot!", true);
@@ -496,17 +493,16 @@ async function generate() {
   const W = 1080;
   const H = 1350;
 
-  const margin = 16;
+  const margin = 14;
   const gap = 6;
   const cols = 6;
-
-  const headerHeight = 62;
+  const headerHeight = 66;
   const radius = 12;
 
   canvas.width = W;
   canvas.height = H;
 
-  setMessage("Kép készítése…");
+  setMessage("Automatikus elrendezés készítése…");
 
   const layout = createLayout(cosmetics, cols);
   const placements = layout.placements;
@@ -518,46 +514,39 @@ async function generate() {
   }
 
   const availableW = W - margin * 2;
-  const availableH = H - margin * 2 - headerHeight;
+  const availableH = H - headerHeight - margin * 2;
 
-  const widthCell =
+  // A teljes szélességet és magasságot kitöltő cellák
+  const cellW =
     (availableW - gap * (cols - 1)) / cols;
 
-  const heightCell =
+  const cellH =
     (availableH - gap * (rows - 1)) / rows;
-
-  const cellSize = Math.min(widthCell, heightCell);
-
-  const gridW = cols * cellSize + (cols - 1) * gap;
-  const gridH = rows * cellSize + (rows - 1) * gap;
-
-  const offsetX = (W - gridW) / 2;
-  const offsetY =
-    headerHeight + margin +
-    (availableH - gridH) / 2;
 
   // Háttér
   ctx.fillStyle = "#101010";
   ctx.fillRect(0, 0, W, H);
 
-  // Felső dátum
+  // Dátum fejléc
   drawHeader(ctx, W);
 
+  // Kártyák rajzolása
   for (const placement of placements) {
     const item = placement.item;
 
     const x =
-      offsetX + placement.col * (cellSize + gap);
+      margin + placement.col * (cellW + gap);
 
     const y =
-      offsetY + placement.row * (cellSize + gap);
+      headerHeight + margin +
+      placement.row * (cellH + gap);
 
     const cardW =
-      placement.colSpan * cellSize +
+      placement.colSpan * cellW +
       (placement.colSpan - 1) * gap;
 
     const cardH =
-      placement.rowSpan * cellSize +
+      placement.rowSpan * cellH +
       (placement.rowSpan - 1) * gap;
 
     // Fortnite háttérszínek
@@ -586,7 +575,7 @@ async function generate() {
       background = gradient;
     }
 
-    // Lekerekített kártya és képek vágása a kártya széléhez
+    // Lekerekített kártya
     ctx.save();
 
     roundedRect(ctx, x, y, cardW, cardH, radius);
@@ -605,11 +594,10 @@ async function generate() {
 
     const imageAreaHeight = cardH - nameHeight;
 
-    // Kép teljes megjelenítése biztonsági margóval
+    // Teljes kép megjelenítése biztonsági margóval
     if (img && imageAreaHeight > 0) {
       const imagePaddingX = cardW * 0.08;
 
-      // Skineknél még több helyet hagyunk a lábaknak
       const imagePaddingY = item.isSkin
         ? Math.max(22, imageAreaHeight * 0.10)
         : Math.max(16, imageAreaHeight * 0.08);
@@ -630,29 +618,19 @@ async function generate() {
         y + imagePaddingY +
         (maxH - ih) / 2;
 
-      ctx.drawImage(
-        img,
-        imageX,
-        imageY,
-        iw,
-        ih
-      );
+      ctx.drawImage(img, imageX, imageY, iw, ih);
     }
-
-    // ZLTRI vízjel a tárgynév felett
-    drawWatermark(ctx, x, y, cardW, imageAreaHeight);
 
     // Tárgynév háttere
     const labelY = y + cardH - nameHeight;
 
     ctx.fillStyle = "rgba(0,0,0,0.80)";
-    ctx.fillRect(
-      x,
-      labelY,
-      cardW,
-      nameHeight
-    );
+    ctx.fillRect(x, labelY, cardW, nameHeight);
 
+    // Vízjel közvetlenül a tárgynév felett
+    drawWatermark(ctx, x, labelY, cardW);
+
+    // Tárgynév
     drawLabel(
       ctx,
       item,
