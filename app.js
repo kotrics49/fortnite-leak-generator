@@ -262,6 +262,7 @@ function createLayout(items, cols) {
   const occupied = [];
   const placements = [];
 
+  // Bundle-ök és skinek kerülnek előre
   const sortedItems = [...items].sort((a, b) => {
     const getPriority = item => {
       if (item.isBundle) return 3;
@@ -295,6 +296,9 @@ function createLayout(items, cols) {
   }
 
   for (const item of sortedItems) {
+    // Bundle: 2x2
+    // Skin: 2x3
+    // Egyéb: 1x1
     const colSpan = item.isBundle || item.isSkin ? 2 : 1;
     const rowSpan = item.isSkin ? 3 : item.isBundle ? 2 : 1;
 
@@ -457,6 +461,7 @@ async function generate() {
   const availableW = W - margin * 2;
   const availableH = H - margin * 2;
 
+  // Négyzetes rácscellák
   const widthCell =
     (availableW - gap * (cols - 1)) / cols;
 
@@ -465,6 +470,7 @@ async function generate() {
 
   const cellSize = Math.min(widthCell, heightCell);
 
+  // Középre igazítás
   const gridW = cols * cellSize + (cols - 1) * gap;
   const gridH = rows * cellSize + (rows - 1) * gap;
 
@@ -530,13 +536,10 @@ async function generate() {
 
     const imageAreaHeight = cardH - nameHeight;
 
-    // Kép teljes megjelenítése biztonsági margóval
+    // Kép megjelenítése
     if (img && imageAreaHeight > 0) {
-      const imagePaddingX = cardW * 0.06;
-      const imagePaddingY = Math.max(12, imageAreaHeight * 0.06);
-
-      const maxW = cardW - imagePaddingX * 2;
-      const maxH = imageAreaHeight - imagePaddingY * 2;
+      const maxW = cardW * 0.97;
+      const maxH = imageAreaHeight * 0.97;
 
       const scale = Math.min(
         maxW / img.width,
@@ -546,15 +549,10 @@ async function generate() {
       const iw = img.width * scale;
       const ih = img.height * scale;
 
-      const imageX = x + (cardW - iw) / 2;
-      const imageY =
-        y + imagePaddingY +
-        (maxH - ih) / 2;
-
       ctx.drawImage(
         img,
-        imageX,
-        imageY,
+        x + (cardW - iw) / 2,
+        y + (imageAreaHeight - ih) / 2,
         iw,
         ih
       );
