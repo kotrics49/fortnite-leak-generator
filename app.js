@@ -262,7 +262,6 @@ function createLayout(items, cols) {
   const occupied = [];
   const placements = [];
 
-  // Bundle-ök és skinek kerülnek előre
   const sortedItems = [...items].sort((a, b) => {
     const getPriority = item => {
       if (item.isBundle) return 3;
@@ -296,9 +295,6 @@ function createLayout(items, cols) {
   }
 
   for (const item of sortedItems) {
-    // Bundle: 2x2
-    // Skin: 2x3
-    // Egyéb: 1x1
     const colSpan = item.isBundle || item.isSkin ? 2 : 1;
     const rowSpan = item.isSkin ? 3 : item.isBundle ? 2 : 1;
 
@@ -461,21 +457,12 @@ async function generate() {
   const availableW = W - margin * 2;
   const availableH = H - margin * 2;
 
-  // Négyzetes rácscellák
-  const widthCell =
+  // JAVÍTVA: a cellák szélessége és magassága külön számolódik
+  const cellW =
     (availableW - gap * (cols - 1)) / cols;
 
-  const heightCell =
+  const cellH =
     (availableH - gap * (rows - 1)) / rows;
-
-  const cellSize = Math.min(widthCell, heightCell);
-
-  // Középre igazítás
-  const gridW = cols * cellSize + (cols - 1) * gap;
-  const gridH = rows * cellSize + (rows - 1) * gap;
-
-  const offsetX = (W - gridW) / 2;
-  const offsetY = (H - gridH) / 2;
 
   // Háttér
   ctx.fillStyle = "#101010";
@@ -484,18 +471,19 @@ async function generate() {
   for (const placement of placements) {
     const item = placement.item;
 
+    // JAVÍTVA: a teljes rendelkezésre álló szélességet használjuk
     const x =
-      offsetX + placement.col * (cellSize + gap);
+      margin + placement.col * (cellW + gap);
 
     const y =
-      offsetY + placement.row * (cellSize + gap);
+      margin + placement.row * (cellH + gap);
 
     const cardW =
-      placement.colSpan * cellSize +
+      placement.colSpan * cellW +
       (placement.colSpan - 1) * gap;
 
     const cardH =
-      placement.rowSpan * cellSize +
+      placement.rowSpan * cellH +
       (placement.rowSpan - 1) * gap;
 
     // Fortnite háttérszínek
