@@ -40,8 +40,13 @@ function normalize(data) {
   }
 
   function getColor(item) {
-    const rarity = (item.rarity?.value || "common").toLowerCase();
-    const series = (item.series?.value || "").toLowerCase();
+    const rarity = (
+      item.rarity?.value || "common"
+    ).toLowerCase();
+
+    const series = (
+      item.series?.value || ""
+    ).toLowerCase();
 
     if (series.includes("marvel")) return "#d52d43";
     if (series.includes("dc")) return "#2774c9";
@@ -70,6 +75,7 @@ function normalize(data) {
       allItems.push(...(entry[group] || []));
     }
 
+    // Bundle
     if (entry.bundle) {
       const bundle = entry.bundle;
       const firstItem = allItems[0];
@@ -100,6 +106,7 @@ function normalize(data) {
       continue;
     }
 
+    // Önálló tárgyak
     for (const item of allItems) {
       if (!item.id || bundleItemIds.has(item.id)) continue;
       if (added.has(item.id)) continue;
@@ -182,13 +189,17 @@ async function fetchCosmetics() {
     const storageKey = "fortniteShopDailyHistory";
     const today = new Date().toLocaleDateString("sv-SE");
 
-    let saved = JSON.parse(localStorage.getItem(storageKey) || "null");
+    let saved = JSON.parse(
+      localStorage.getItem(storageKey) || "null"
+    );
 
     if (!saved || saved.date !== today) {
       const previousIds = new Set(saved?.ids || []);
 
       const newItems = saved
-        ? allCosmetics.filter(item => !previousIds.has(String(item.id)))
+        ? allCosmetics.filter(
+            item => !previousIds.has(String(item.id))
+          )
         : allCosmetics;
 
       saved = {
@@ -197,7 +208,10 @@ async function fetchCosmetics() {
         newIds: newItems.map(item => String(item.id))
       };
 
-      localStorage.setItem(storageKey, JSON.stringify(saved));
+      localStorage.setItem(
+        storageKey,
+        JSON.stringify(saved)
+      );
     }
 
     const newIds = new Set(saved.newIds || []);
@@ -218,7 +232,9 @@ async function fetchCosmetics() {
     $("generateBtn").disabled = false;
     $("status").textContent = "ONLINE";
 
-    setMessage(`${cosmetics.length} tárgy érkezett az aktuális Item Shopból.`);
+    setMessage(
+      `${cosmetics.length} tárgy érkezett az aktuális Item Shopból.`
+    );
   } catch (err) {
     $("status").textContent = "HIBA";
     setMessage(err.message, true);
@@ -237,7 +253,7 @@ function loadImage(url) {
   });
 }
 
-// Többsoros felirat készítése
+// Szöveg automatikus több sorba rendezése
 function wrapText(ctx, text, maxWidth, maxLines) {
   const words = String(text).split(/\s+/);
   const lines = [];
@@ -249,8 +265,12 @@ function wrapText(ctx, text, maxWidth, maxLines) {
     if (ctx.measureText(test).width <= maxWidth) {
       line = test;
     } else {
-      if (line) lines.push(line);
-      line = word;
+      if (line) {
+        lines.push(line);
+        line = word;
+      } else {
+        lines.push(word);
+      }
     }
   }
 
@@ -274,23 +294,8 @@ function wrapText(ctx, text, maxWidth, maxLines) {
   return lines;
 }
 
-async function generate() {
-  if (!cosmetics.length) return;
-
-  const canvas = $("art");
-  const ctx = canvas.getContext("2d");
-
-  const W = 1080;
-  const H = 1350;
-
-  // Finomított elrendezés
-  const margin = 16;
-  const gap = 6;
-  const cols = 8;
-
-  canvas.width = W;
-  canvas.height = H;
-
+// Automatikus mozaikelrendezés
+function createLayout(items, cols) {
   const occupied = [];
   const placements = [];
 
@@ -302,6 +307,7 @@ async function generate() {
         }
       }
     }
+
     return true;
   }
 
@@ -315,34 +321,92 @@ async function generate() {
     }
   }
 
-  // Mozaikos elhelyezés
-  for (const item of cosmetics) {
+  // Nagy kártyák előre, hogy a mozaik kiegyensúlyozottabb legyen
+  const sortedItems = [...items].sort((a, b) => {
+    return Number(b.isBundle) - Number(a.isBundle);
+  });
+
+  for (const item of sortedItems) {
     const colSpan = item.isBundle ? 2 : 1;
     const rowSpan = item.isBundle ? 2 : 1;
 
-    let placed = false;
+    let bestPosition = null;
+    let bestScore = Infinity;
 
-    for (let row = 0; !placed; row++) {
+    // Megkeressük a legjobb szabad helyet
+    for (let row = 0; row < items.length * 2; row++) {
       for (let col = 0; col <= cols - colSpan; col++) {
-        if (isFree(row, col, rowSpan, colSpan)) {
-          occupy(row, col, rowSpan, colSpan);
+        if (!isFree(row, col, rowSpan, colSpan)) continue;
 
-          placements.push({
-            item,
-            row,
-            col,
-            rowSpan,
-            colSpan
-          });
+        const bottom = row + rowSpan;
 
-          placed = true;
-          break;
+        // A legalacsonyabb elhelyezés előnyben
+        // Az oszlopok közötti egyensúly is számít
+        const score = bottom * 100 + col * 0.01;
+
+        if (score < bestScore) {
+          bestScore = score;
+          bestPosition = { row, col };
         }
       }
+
+      if (bestPosition && row > bestPosition.row + 1) {
+        break;
+      }
     }
+
+    if (!bestPosition) continue;
+
+    const { row, col } = bestPosition;
+
+    occupy(row, col, rowSpan, colSpan);
+
+    placements.push({
+      item,
+      row,
+      col,
+      rowSpan,
+      colSpan
+    });
   }
 
   const rows = occupied.length;
+
+  return {
+    placements,
+    rows,
+    cols
+  };
+}
+
+async function generate() {
+  if (!cosmetics.length) {
+    setMessage("Először kérd le az Item Shopot!", true);
+    return;
+  }
+
+  const canvas = $("art");
+  const ctx = canvas.getContext("2d");
+
+  const W = 1080;
+  const H = 1350;
+
+  const margin = 16;
+  const gap = 6;
+  const cols = 6;
+
+  canvas.width = W;
+  canvas.height = H;
+
+  // Automatikus elrendezés
+  const layout = createLayout(cosmetics, cols);
+  const placements = layout.placements;
+  const rows = layout.rows;
+
+  if (!rows || !placements.length) {
+    setMessage("Nem sikerült elrendezni a tárgyakat.", true);
+    return;
+  }
 
   const cellW =
     (W - margin * 2 - gap * (cols - 1)) / cols;
@@ -354,7 +418,7 @@ async function generate() {
   ctx.fillStyle = "#101010";
   ctx.fillRect(0, 0, W, H);
 
-  // Kártyák
+  // Kártyák rajzolása
   for (const placement of placements) {
     const item = placement.item;
 
@@ -401,17 +465,17 @@ async function generate() {
     const img = await loadImage(item.image);
 
     // Felirat területe
-    const nameHeight = Math.max(
-      48,
-      Math.min(cardH * 0.18, 82)
+    const nameHeight = Math.min(
+      Math.max(48, cardH * 0.17),
+      84
     );
 
     const imageAreaHeight = cardH - nameHeight;
 
-    // Tárgykép nagyobb megjelenítése
-    if (img) {
-      const maxW = cardW * 0.97;
-      const maxH = imageAreaHeight * 0.97;
+    // Kép méretezése torzítás nélkül
+    if (img && imageAreaHeight > 0) {
+      const maxW = cardW * 0.96;
+      const maxH = imageAreaHeight * 0.96;
 
       const scale = Math.min(
         maxW / img.width,
@@ -441,25 +505,25 @@ async function generate() {
       nameHeight
     );
 
-    // Felirat beállításai
+    // Felirat
     ctx.fillStyle = "#ffffff";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
 
     let fontSize = Math.min(
       item.isBundle ? 25 : 19,
-      Math.max(12, cardW / 7),
-      Math.max(12, nameHeight * 0.42)
+      Math.max(11, cardW / 7),
+      Math.max(11, nameHeight * 0.38)
     );
 
-    const maxTextWidth = cardW - 12;
-    const maxLines = nameHeight >= 60 ? 2 : 1;
+    const maxTextWidth = cardW - 14;
+    const maxLines = nameHeight >= 55 ? 2 : 1;
 
     let lines = [];
 
-    // Automatikus betűméret-csökkentés
     while (fontSize >= 10) {
       ctx.font = `bold ${fontSize}px Arial`;
+
       lines = wrapText(
         ctx,
         item.name || "Unknown",
@@ -468,7 +532,6 @@ async function generate() {
       );
 
       if (
-        lines.length <= maxLines &&
         lines.every(line =>
           ctx.measureText(line).width <= maxTextWidth
         )
@@ -482,26 +545,26 @@ async function generate() {
     ctx.font = `bold ${fontSize}px Arial`;
 
     const lineHeight = fontSize * 1.15;
-    const totalTextHeight = lines.length * lineHeight;
+    const totalHeight = lines.length * lineHeight;
 
     lines.forEach((line, index) => {
       ctx.fillText(
         line,
         x + cardW / 2,
         labelY + nameHeight / 2 -
-          totalTextHeight / 2 +
+          totalHeight / 2 +
           lineHeight * (index + 0.5),
         maxTextWidth
       );
     });
 
-    // Finom keret a kártyák körül
-    ctx.strokeStyle = "rgba(255,255,255,0.12)";
+    // Finom keret
+    ctx.strokeStyle = "rgba(255,255,255,0.13)";
     ctx.lineWidth = 1;
     ctx.strokeRect(x, y, cardW, cardH);
   }
 
-  // PNG mentése és megosztása
+  // PNG mentése
   const link = $("download");
 
   canvas.toBlob(async (blob) => {
@@ -551,7 +614,7 @@ async function generate() {
   }, "image/png");
 
   setMessage(
-    `Elkészült! ${cosmetics.length} ajánlat egyetlen képen.`
+    `Elkészült! ${placements.length} ajánlat automatikusan elrendezve.`
   );
 }
 
