@@ -1,13 +1,25 @@
 const API_URL = "https://fortnite-api.com/v2/shop?language=en";
 const $ = (id) => document.getElementById(id);
 
-// ---- Vászon beállítások -------------------------------------------------
-// Fekvő: 2048x1152. Álló TikTokhoz pl.: 1080 x 1920 (az elrendezés alkalmazkodik).
-const CANVAS_W = 2048;
-const CANVAS_H = 1152;
-const MARGIN = 24;
-const GAP = 8;
-const RADIUS = 18; // sarokkerekítés (2048 px szélességre vetítve)
+// ---- Beállítások ---------------------------------------------------------
+// A mentett kép mérete (TikTok álló: 1080 x 1350).
+const CANVAS_W = 1080;
+const CANVAS_H = 1350;
+
+const MARGIN = 24;   // külső margó
+const GAP = 6;       // rés a kártyák között
+const MAX_UNIT = 240; // egy "kocka" max. mérete (kevés tárgynál se legyenek óriásiak)
+
+// Bundle-képek: honnan jöjjön a bundle kártya képe?
+//  "auto"   - a bundle saját képe; ha az valószínűleg hiányos (a név nem
+//             "... Bundle", vagy egyezik egy tag nevével), a tagok képeiből
+//             állítjuk össze
+//  "always" - minden bundle a tagok képeiből készül
+//  "shop"   - mindig a bundle saját képe
+const BUNDLE_MODE = "auto";
+
+// A bundle tartalma (skin, tárgyak) külön kártyán is megjelenjen mellette?
+const SHOW_BUNDLE_CONTENTS = true;
 
 let cosmetics = [];
 
@@ -39,16 +51,17 @@ function parseHex(value) {
 }
 
 // Az eredeti shop-megjelenés adatai egy ajánlatból:
-//  - bgImage:  a shop csempe háttérképe (ha van)
+//  - bgImage:    a shop csempe háttérképe (ha van)
 //  - offerImage: a shop saját renderje a csempéhez (átlátszó PNG)
-//  - bgColors: a shop háttérszínei
+//  - bgColors:   a shop háttérszínei
 function getVisuals(entry, allowOffer) {
   const asset = entry.newDisplayAsset;
   const instances = asset?.materialInstances || [];
 
   const mi =
-    instances.find(m => pick(m.images, "Background") || pick(m.images, "OfferImage")) ||
-    instances[0];
+    instances.find(
+      m => pick(m.images, "Background") || pick(m.images, "OfferImage")
+    ) || instances[0];
 
   const images = mi?.images || {};
   const matColors = mi?.colors || {};
@@ -167,12 +180,13 @@ function normalize(data) {
       bgImage: visuals.bgImage,
       bgColors: visuals.bgColors,
       color: getColor(item),
+      parts: null,
       isBundle: false,
       isSkin: (item.type?.value || "").toLowerCase() === "outfit"
     });
   }
 
-  // 1. lépés: bundle-ök + a tartalmuk (egymás mellett maradnak)
+  // 1. lépés: bundle-ök (+ a tartalmuk, egymás mellett)
   for (const entry of entries) {
     if (!entry.bundle) continue;
 
@@ -181,6 +195,33 @@ function normalize(data) {
     const firstItem = allItems[0];
     const visuals = getVisuals(entry, true);
 
+    // Bundle-tagok képei: összeállított képhez, ha a bundle saját képe
+    // nyilvánvalóan hiányos
+    const parts = allItems
+      .map(it => ({
+        name: it.name || "",
+        image: it.images?.featured || it.images?.icon || it.albumArt || "",
+        isSkin: (it.type?.value || "").toLowerCase() === "outfit"
+      }))
+      .filter(p => p.image);
+
+    const bundleName = (bundle.name || "").trim().toLowerCase();
+
+    const nameMatchesPart = parts.some(
+      p => p.name.trim().toLowerCase() === bundleName
+    );
+
+    // Az "X Bundle" nevű csomagok képe általában teljes, a "Bundle" szó
+    // nélküli neveké (pl. "Lois Griffin") gyakran csak a skint mutatja.
+    const looksIncomplete =
+      nameMatchesPart || !bundleName.includes("bundle");
+
+    const compose =
+      parts.length >= 2 &&
+      (BUNDLE_MODE === "always" ||
+        (BUNDLE_MODE === "auto" && looksIncomplete));
+
+    // A bundle saját képe az elsődleges (skinnel és tárgyakkal együtt)
     const image =
       bundle.image ||
       visuals.offerImage ||
@@ -199,16 +240,21 @@ function normalize(data) {
       groupId,
       name: bundle.name || "Bundle",
       image,
-      offerImage: visuals.offerImage,
+      offerImage: "",
       bgImage: visuals.bgImage,
       bgColors: visuals.bgColors,
       color: firstItem ? getColor(firstItem) : "#a34be8",
+      parts: compose ? parts : null,
       isBundle: true,
       isSkin: false
     });
 
     for (const item of allItems) {
-      pushItem(item, entry, groupId);
+      if (SHOW_BUNDLE_CONTENTS) {
+        pushItem(item, entry, groupId);
+      } else if (item.id) {
+        added.add(item.id);
+      }
     }
   }
 
@@ -365,11 +411,14 @@ function fallbackRgb(item) {
   return parseHex(item.color) || [100, 116, 139];
 }
 
-// ---- Elrendezés: sávok (a 2. és 3. kép stílusában) ----------------------
-// Egység: egy sáv 2 egység magas.
-//  - bundle: 2x2 nagy kártya, mellette a tartalma
-//  - skin: 1x2 magas kártya
-//  - egyéb tárgy: 1x1, kettesével egymás fölött (páratlan marad: 1x2)
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+// ---- Elrendezés: sávok négyzet alakú egységekkel -------------------------
+// Egy sáv 2 egység magas, minden egység négyzet.
+//  - bundle: 2x2 kártya, mellette a tartalma
+//  - skin:   1x2 magas kártya
+//  - egyéb tárgy / emote: 1x1 kocka, kettesével egymás fölött
+//    (páratlan marad: 1x2)
 function packMembers(list) {
   const skins = list.filter(i => i.isSkin);
   const others = list.filter(i => !i.isSkin);
@@ -417,6 +466,10 @@ function buildColumns(items) {
     ...packMembers(g.members)
   ]);
 
+  // A nagyobb csoportok kerülnek előre (jobb kiegyensúlyozás)
+  const groupUnits = cols => cols.reduce((n, c) => n + c.units, 0);
+  groupCols.sort((a, b) => groupUnits(b) - groupUnits(a));
+
   const freeCols = packMembers(standalone);
 
   return { groupCols, freeCols };
@@ -447,39 +500,41 @@ function assignBands(groupCols, freeCols, bandCount) {
     band.w += c.units;
   }
 
-  return bands;
+  return bands.filter(b => b.cols.length);
 }
 
+// Kiválasztja a sávok számát úgy, hogy a kocka (u) a lehető legnagyobb
+// legyen, de minden elférjen a vásznon.
 function createBandLayout(items, W, H) {
   const { groupCols, freeCols } = buildColumns(items);
 
   const totalCols =
     groupCols.reduce((n, g) => n + g.length, 0) + freeCols.length;
 
+  const availW = W - MARGIN * 2;
+  const availH = H - MARGIN * 2;
+
   let best = null;
 
-  for (let b = 1; b <= 8 && b <= totalCols; b++) {
+  for (let b = 1; b <= 16 && b <= totalCols; b++) {
     const bands = assignBands(groupCols, freeCols, b);
-    const widths = bands.map(x => x.w);
-    const maxW = Math.max(...widths);
-    const minW = Math.min(...widths);
+    const n = bands.length;
+    const maxW = Math.max(...bands.map(x => x.w));
 
-    if (minW === 0) continue;
+    // sávszélesség: w * u + (w - 1) * GAP
+    const uByWidth = (availW - (maxW - 1) * GAP) / maxW;
 
-    const avgW = widths.reduce((a, c) => a + c, 0) / b;
-    const cellW = (W - MARGIN * 2) / avgW;
-    const cellH = (H - MARGIN * 2) / (2 * b);
+    // teljes magasság: n * (2u + GAP) + (n - 1) * GAP
+    const uByHeight = (availH - (2 * n - 1) * GAP) / (2 * n);
 
-    const score =
-      Math.abs(Math.log(cellW / cellH)) +
-      2 * ((maxW - minW) / maxW);
+    const u = Math.min(uByWidth, uByHeight, MAX_UNIT);
 
-    if (!best || score < best.score) {
-      best = { bands, score };
+    if (u > 0 && (!best || u > best.u + 0.01)) {
+      best = { bands, u };
     }
   }
 
-  return best ? best.bands : null;
+  return best;
 }
 
 // ---- Rajzolás -----------------------------------------------------------
@@ -518,16 +573,19 @@ function wrapText(ctx, text, maxWidth) {
 const FONT_FAMILY =
   `"Barlow Condensed","Arial Narrow","Roboto Condensed",Arial,sans-serif`;
 
-function drawLabel(ctx, item, x, y, w, h, tall, s) {
-  const pad = 12 * s;
+function drawLabel(ctx, item, x, y, w, h, tall, u) {
+  const pad = clamp(u * 0.09, 4, 12);
   const maxWidth = w - pad * 2;
 
-  let fontSize =
-    (item.isBundle ? 28 : item.isSkin ? 24 : tall ? 21 : 19) * s;
+  const base =
+    item.isBundle ? 0.22 : item.isSkin ? 0.19 : tall ? 0.18 : 0.165;
+
+  let fontSize = Math.min(base * u, 34);
+  const minFont = 8;
 
   let lines = [];
 
-  while (fontSize >= 10 * s) {
+  while (fontSize >= minFont) {
     ctx.font = `bold ${fontSize}px ${FONT_FAMILY}`;
     lines = wrapText(ctx, item.name || "Unknown", maxWidth);
 
@@ -538,17 +596,21 @@ function drawLabel(ctx, item, x, y, w, h, tall, s) {
       break;
     }
 
-    fontSize -= 1;
+    fontSize -= 0.5;
   }
 
-  const lineHeight = fontSize * 1.12;
+  fontSize = Math.max(fontSize, minFont);
+  ctx.font = `bold ${fontSize}px ${FONT_FAMILY}`;
+  lines = wrapText(ctx, item.name || "Unknown", maxWidth);
+
+  const lineHeight = fontSize * 1.1;
   const textHeight = lines.length * lineHeight;
 
   // Sötét átmenet a kártya alján
-  const overlayH = Math.min(h * 0.6, textHeight + pad * 2.8);
+  const overlayH = Math.min(h * 0.62, textHeight + pad * 2.8);
   const grad = ctx.createLinearGradient(0, y + h - overlayH, 0, y + h);
   grad.addColorStop(0, "rgba(0,0,0,0)");
-  grad.addColorStop(1, "rgba(0,0,0,0.8)");
+  grad.addColorStop(1, "rgba(0,0,0,0.82)");
 
   ctx.fillStyle = grad;
   ctx.fillRect(x, y + h - overlayH, w, overlayH);
@@ -559,7 +621,7 @@ function drawLabel(ctx, item, x, y, w, h, tall, s) {
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
   ctx.shadowColor = "rgba(0,0,0,0.85)";
-  ctx.shadowBlur = 4 * s;
+  ctx.shadowBlur = Math.max(2, u * 0.03);
 
   lines.forEach((line, i) => {
     const baseline =
@@ -582,8 +644,6 @@ function drawBackground(ctx, bgImg, item, x, y, w, h) {
   }
 
   const cols = item.bgColors || [];
-  const a = cols[0] || fallbackRgb(item);
-
   const grad = ctx.createLinearGradient(0, y, 0, y + h);
 
   if (cols.length >= 2) {
@@ -591,6 +651,7 @@ function drawBackground(ctx, bgImg, item, x, y, w, h) {
     grad.addColorStop(0.6, rgbString(cols[1]));
     grad.addColorStop(1, shade(cols[2] || cols[1], -0.35));
   } else {
+    const a = fallbackRgb(item);
     grad.addColorStop(0, shade(a, 0.1));
     grad.addColorStop(0.55, shade(a, -0.25));
     grad.addColorStop(1, shade(a, -0.6));
@@ -600,7 +661,16 @@ function drawBackground(ctx, bgImg, item, x, y, w, h) {
   ctx.fillRect(x, y, w, h);
 }
 
-function drawArt(ctx, art, isOffer, item, x, y, w, h, tall, s) {
+function drawWithShadow(ctx, img, dx, dy, dw, dh, u) {
+  ctx.save();
+  ctx.shadowColor = "rgba(0,0,0,0.35)";
+  ctx.shadowBlur = Math.max(3, u * 0.1);
+  ctx.shadowOffsetY = Math.max(1, u * 0.03);
+  ctx.drawImage(img, dx, dy, dw, dh);
+  ctx.restore();
+}
+
+function drawArt(ctx, art, isOffer, item, x, y, w, h, tall, u) {
   if (!art) return;
 
   const contain = Math.min(w / art.width, h / art.height);
@@ -609,12 +679,15 @@ function drawArt(ctx, art, isOffer, item, x, y, w, h, tall, s) {
   let scale;
   let cy;
 
-  if (isOffer) {
+  if (item.isBundle) {
+    // Bundle: a teljes kép látszódjon (a felirat fölött)
+    const areaW = w * 0.96;
+    const areaH = h * 0.86;
+    scale = Math.min(areaW / art.width, areaH / art.height);
+    cy = y + h * 0.45;
+  } else if (isOffer) {
     // A shop saját renderje: majdnem kitölti a kártyát
     scale = Math.min(contain * 1.12, cover);
-    cy = y + h / 2;
-  } else if (item.isBundle) {
-    scale = contain;
     cy = y + h / 2;
   } else if (item.isSkin) {
     scale = cover;
@@ -631,22 +704,76 @@ function drawArt(ctx, art, isOffer, item, x, y, w, h, tall, s) {
   const iw = art.width * scale;
   const ih = art.height * scale;
 
-  ctx.save();
+  const dx = x + (w - iw) / 2;
+  const dy = cy - ih / 2;
 
-  if (!isOffer) {
-    ctx.shadowColor = "rgba(0,0,0,0.35)";
-    ctx.shadowBlur = 14 * s;
-    ctx.shadowOffsetY = 4 * s;
+  if (isOffer) {
+    ctx.drawImage(art, dx, dy, iw, ih);
+  } else {
+    drawWithShadow(ctx, art, dx, dy, iw, ih, u);
   }
-
-  ctx.drawImage(art, x + (w - iw) / 2, cy - ih / 2, iw, ih);
-  ctx.restore();
 }
 
-function drawTile(ctx, imgs, tile, x, y, w, h, s) {
+// Bundle-kép összeállítása a tagok képeiből:
+// a skin(ek) nagyban jobb oldalon, a többi tárgy rácsban bal oldalon.
+function drawComposite(ctx, parts, x, y, w, h, u) {
+  const skins = parts.filter(p => p.isSkin);
+  const others = parts.filter(p => !p.isSkin);
+
+  const areaTop = y + h * 0.03;
+  const areaH = h * 0.82; // alul a felirat marad
+
+  function drawContain(img, ax, ay, aw, ah, zoom = 1) {
+    const scale = Math.min(aw / img.width, ah / img.height) * zoom;
+    const iw = img.width * scale;
+    const ih = img.height * scale;
+
+    drawWithShadow(
+      ctx, img,
+      ax + (aw - iw) / 2, ay + (ah - ih) / 2,
+      iw, ih, u
+    );
+  }
+
+  function drawGrid(list, ax, ay, aw, ah) {
+    const n = list.length;
+    if (!n) return;
+
+    const cols = n === 1 ? 1 : n <= 4 ? 2 : 3;
+    const rows = Math.ceil(n / cols);
+    const cw = aw / cols;
+    const ch = ah / rows;
+
+    list.forEach((p, i) => {
+      const c = i % cols;
+      const r = Math.floor(i / cols);
+      drawContain(p.img, ax + c * cw, ay + r * ch, cw, ch, 0.9);
+    });
+  }
+
+  function drawRow(list, ax, ay, aw, ah) {
+    const cw = aw / list.length;
+
+    list.forEach((p, i) => {
+      drawContain(p.img, ax + i * cw, ay, cw, ah, 1.05);
+    });
+  }
+
+  if (skins.length && others.length) {
+    const skinW = w * 0.56;
+    drawGrid(others, x + w * 0.02, areaTop, w - skinW - w * 0.02, areaH);
+    drawRow(skins, x + w - skinW, areaTop, skinW, areaH);
+  } else if (skins.length) {
+    drawRow(skins, x, areaTop, w, areaH);
+  } else {
+    drawGrid(others, x, areaTop, w, areaH);
+  }
+}
+
+function drawTile(ctx, imgs, tile, x, y, w, h, u) {
   const item = tile.item;
   const tall = tile.h === 2;
-  const radius = Math.min(RADIUS * s, h / 6, w / 6);
+  const radius = clamp(u * 0.14, 6, 22);
 
   ctx.save();
   roundedRectPath(ctx, x, y, w, h, radius);
@@ -654,10 +781,17 @@ function drawTile(ctx, imgs, tile, x, y, w, h, s) {
 
   drawBackground(ctx, imgs.bg, item, x, y, w, h);
 
-  const isOffer = !!imgs.offer;
-  drawArt(ctx, imgs.offer || imgs.main, isOffer, item, x, y, w, h, tall, s);
+  if (imgs.parts && imgs.parts.length) {
+    drawComposite(ctx, imgs.parts, x, y, w, h, u);
+  } else {
+    const isOffer = !!imgs.offer;
+    drawArt(
+      ctx, imgs.offer || imgs.main, isOffer,
+      item, x, y, w, h, tall, u
+    );
+  }
 
-  drawLabel(ctx, item, x, y, w, h, tall, s);
+  drawLabel(ctx, item, x, y, w, h, tall, u);
 
   ctx.restore();
 
@@ -679,7 +813,6 @@ async function generate() {
 
   const W = CANVAS_W;
   const H = CANVAS_H;
-  const s = W / 2048;
 
   canvas.width = W;
   canvas.height = H;
@@ -688,11 +821,13 @@ async function generate() {
   setMessage("Automatikus elrendezés készítése…");
 
   try {
-    const bands = createBandLayout(cosmetics, W, H);
+    const layout = createBandLayout(cosmetics, W, H);
 
-    if (!bands) {
+    if (!layout) {
       throw new Error("Nem sikerült elrendezni a tárgyakat.");
     }
+
+    const { bands, u } = layout;
 
     // Betűtípus előtöltése (ha az oldalon be van linkelve)
     try {
@@ -706,50 +841,54 @@ async function generate() {
     for (const item of cosmetics) {
       [item.image, item.offerImage, item.bgImage]
         .filter(Boolean)
-        .forEach(u => urls.add(u));
+        .forEach(url => urls.add(url));
+
+      (item.parts || []).forEach(p => urls.add(p.image));
     }
 
     await Promise.all(
-      [...urls].map(async u => urlCache.set(u, await loadImage(u)))
+      [...urls].map(async url => urlCache.set(url, await loadImage(url)))
     );
 
     const imageSet = item => ({
       main: urlCache.get(item.image) || null,
-      offer: item.offerImage ? urlCache.get(item.offerImage) || null : null,
-      bg: item.bgImage ? urlCache.get(item.bgImage) || null : null
+      offer: item.offerImage && !item.parts
+        ? urlCache.get(item.offerImage) || null
+        : null,
+      bg: item.bgImage ? urlCache.get(item.bgImage) || null : null,
+      parts: item.parts
+        ? item.parts
+            .map(p => ({ img: urlCache.get(p.image) || null, isSkin: p.isSkin }))
+            .filter(p => p.img)
+        : null
     });
 
     ctx.fillStyle = "#101216";
     ctx.fillRect(0, 0, W, H);
 
-    const bandCount = bands.length;
-    const bandH =
-      (H - MARGIN * 2 - GAP * (bandCount - 1)) / bandCount;
-    const smallH = (bandH - GAP) / 2;
-    const availW = W - MARGIN * 2;
+    const bandH = 2 * u + GAP;
+    const totalH = bands.length * bandH + (bands.length - 1) * GAP;
+
+    // A teljes blokk függőlegesen középre kerül
+    const top = (H - totalH) / 2;
 
     let tileCount = 0;
 
     bands.forEach((band, bi) => {
-      const y0 = MARGIN + bi * (bandH + GAP);
-      const unit =
-        (availW - GAP * (band.cols.length - 1)) / band.w;
+      const y0 = top + bi * (bandH + GAP);
 
-      let x = MARGIN;
+      // minden sáv vízszintesen középre kerül
+      const bandW = band.w * u + (band.w - 1) * GAP;
+      let x = (W - bandW) / 2;
 
       for (const col of band.cols) {
-        const colW = col.units * unit;
+        const colW = col.units * u + (col.units - 1) * GAP;
         let y = y0;
 
         for (const tile of col.tiles) {
-          const h = tile.h === 2 ? bandH : smallH;
+          const h = tile.h === 2 ? bandH : u;
 
-          drawTile(
-            ctx,
-            imageSet(tile.item),
-            tile,
-            x, y, colW, h, s
-          );
+          drawTile(ctx, imageSet(tile.item), tile, x, y, colW, h, u);
 
           y += h + GAP;
           tileCount++;
@@ -808,7 +947,7 @@ async function generate() {
     }, "image/png");
 
     setMessage(
-      `Elkészült! ${tileCount} kártya, ${bandCount} sávban elrendezve.`
+      `Elkészült! ${tileCount} kártya, ${bands.length} sávban elrendezve.`
     );
   } catch (error) {
     setMessage(error.message, true);
