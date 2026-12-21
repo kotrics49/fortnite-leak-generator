@@ -14,6 +14,17 @@ const MAX_UNIT = 240; // egy "kocka" max. mérete (kevés tárgynál se legyenek
 // hogy a sorok szélei egy vonalba kerüljenek (1 = nincs nyújtás).
 const MAX_STRETCH = 1.3;
 
+// Fejléc (cím + dátum) és lábléc (X-név) a kártyák fölött / alatt
+const HEADER_H = 84;
+const FOOTER_H = 52;
+const V_MARGIN = 10; // a kártyablokk függőleges margója a fejléc/lábléc mellett
+const HEADER_TITLE = "ÚJDONSÁGOK AZ ITEMSHOPBAN";
+const X_HANDLE = "zltri_";
+
+// Az X (Twitter) logó útvonala (24x24-es rajzterületen)
+const X_LOGO_PATH =
+  "M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z";
+
 // Bundle-képek: honnan jöjjön a bundle kártya képe?
 //  "auto"   - a bundle saját képe; ha az valószínűleg hiányos (a név nem
 //             "... Bundle", vagy egyezik egy tag nevével), a tagok képeiből
@@ -578,7 +589,7 @@ function createBandLayout(items, W, H) {
     groupCols.reduce((n, g) => n + g.length, 0) + freeCols.length;
 
   const availW = W - MARGIN * 2;
-  const availH = H - MARGIN * 2;
+  const availH = H - V_MARGIN * 2;
 
   let best = null;
 
@@ -897,6 +908,84 @@ function drawTile(ctx, imgs, tile, x, y, w, h, u) {
   ctx.stroke();
 }
 
+// Fejléc: bal oldalt a cím, jobb oldalt a mai dátum, alatta finom elválasztó
+function drawHeader(ctx, W, left) {
+  const right = W - left;
+  const midY = HEADER_H / 2 + 6;
+
+  const date = new Date()
+    .toLocaleDateString("hu-HU", {
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+      weekday: "long"
+    })
+    .toLocaleUpperCase("hu-HU");
+
+  ctx.save();
+  ctx.textBaseline = "middle";
+  ctx.shadowColor = "rgba(0,0,0,0.5)";
+  ctx.shadowBlur = 4;
+
+  // A dátum jobbra
+  const dateFont = 28;
+  ctx.font = `bold ${dateFont}px ${FONT_FAMILY}`;
+  ctx.textAlign = "right";
+  ctx.fillStyle = "#c9d1e6";
+  ctx.fillText(date, right, midY);
+
+  const dateWidth = ctx.measureText(date).width;
+
+  // A cím balra (ha kell, kisebb betűvel, hogy elférjen a dátum mellett)
+  const maxTitleW = right - left - dateWidth - 24;
+  let titleFont = 46;
+
+  ctx.textAlign = "left";
+  ctx.font = `bold ${titleFont}px ${FONT_FAMILY}`;
+
+  while (titleFont > 20 && ctx.measureText(HEADER_TITLE).width > maxTitleW) {
+    titleFont -= 1;
+    ctx.font = `bold ${titleFont}px ${FONT_FAMILY}`;
+  }
+
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText(HEADER_TITLE, left, midY);
+
+  ctx.restore();
+
+  // Elválasztó vonal
+  ctx.save();
+  ctx.fillStyle = "rgba(255,255,255,0.14)";
+  ctx.fillRect(left, HEADER_H - 4, right - left, 2);
+  ctx.restore();
+}
+
+// Lábléc: bal oldalt az X logó és a név
+function drawFooter(ctx, H, left) {
+  const midY = H - FOOTER_H / 2 - 2;
+  const logoSize = 28;
+
+  ctx.save();
+
+  // X logó (a 24x24-es útvonalat méretezzük)
+  ctx.translate(left, midY - logoSize / 2);
+  ctx.scale(logoSize / 24, logoSize / 24);
+  ctx.fillStyle = "#ffffff";
+  ctx.fill(new Path2D(X_LOGO_PATH));
+
+  ctx.restore();
+
+  ctx.save();
+  ctx.font = `bold 32px ${FONT_FAMILY}`;
+  ctx.fillStyle = "#ffffff";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.shadowColor = "rgba(0,0,0,0.5)";
+  ctx.shadowBlur = 4;
+  ctx.fillText(X_HANDLE, left + logoSize + 10, midY + 1);
+  ctx.restore();
+}
+
 async function generate() {
   if (!cosmetics.length) {
     setMessage("Először kérd le az Item Shopot!", true);
@@ -916,7 +1005,8 @@ async function generate() {
   setMessage("Automatikus elrendezés készítése…");
 
   try {
-    const layout = createBandLayout(cosmetics, W, H);
+    // A kártyák a fejléc és a lábléc közötti területet kapják
+    const layout = createBandLayout(cosmetics, W, H - HEADER_H - FOOTER_H);
 
     if (!layout) {
       throw new Error("Nem sikerült elrendezni a tárgyakat.");
@@ -972,12 +1062,17 @@ async function generate() {
     const bandH = 2 * u + GAP;
     const totalH = bands.length * bandH + (bands.length - 1) * GAP;
 
-    // A teljes blokk függőlegesen középre kerül
-    const top = (H - totalH) / 2;
+    // A teljes blokk a fejléc és a lábléc között függőlegesen középre kerül
+    const top = HEADER_H + (H - HEADER_H - FOOTER_H - totalH) / 2;
 
     // Minden sáv ugyanolyan széles: a rövidebb sorok kártyái kicsit
     // szélesebbek lesznek, így a sorok szélei egy vonalba esnek.
     const fullW = maxW * u + (maxW - 1) * GAP;
+
+    // Fejléc és lábléc: a kártyablokk bal szélével egy vonalban
+    const left = (W - fullW) / 2;
+    drawHeader(ctx, W, left);
+    drawFooter(ctx, H, left);
 
     let tileCount = 0;
 
