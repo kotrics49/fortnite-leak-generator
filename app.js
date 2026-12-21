@@ -6,9 +6,13 @@ const $ = (id) => document.getElementById(id);
 const CANVAS_W = 1080;
 const CANVAS_H = 1350;
 
-const MARGIN = 24;   // külső margó
-const GAP = 6;       // rés a kártyák között
+const MARGIN = 24;    // külső margó
+const GAP = 6;        // rés a kártyák között
 const MAX_UNIT = 240; // egy "kocka" max. mérete (kevés tárgynál se legyenek óriásiak)
+
+// Egy sáv kártyái legfeljebb ennyivel nyúlhatnak szélesebbre a magasságuknál,
+// hogy a sorok szélei egy vonalba kerüljenek (1 = nincs nyújtás).
+const MAX_STRETCH = 1.3;
 
 // Bundle-képek: honnan jöjjön a bundle kártya képe?
 //  "auto"   - a bundle saját képe; ha az valószínűleg hiányos (a név nem
@@ -393,6 +397,68 @@ function loadImage(url) {
   });
 }
 
+// Az átlátszó szegély levágása: a képek gyakran sok üres helyet tartalmaznak
+// a szélükön, emiatt a tartalom kicsi lenne a kártyán.
+// Ha a vágás nem lehetséges (pl. CORS), az eredeti képet adja vissza.
+function trimTransparent(img) {
+  if (!img) return null;
+
+  try {
+    const sw = img.naturalWidth || img.width;
+    const sh = img.naturalHeight || img.height;
+
+    // A keresést kicsinyített másolaton végezzük (gyors)
+    const k = Math.min(1, 256 / Math.max(sw, sh));
+    const tw = Math.max(1, Math.round(sw * k));
+    const th = Math.max(1, Math.round(sh * k));
+
+    const probe = document.createElement("canvas");
+    probe.width = tw;
+    probe.height = th;
+
+    const pctx = probe.getContext("2d", { willReadFrequently: true });
+    pctx.drawImage(img, 0, 0, tw, th);
+
+    const data = pctx.getImageData(0, 0, tw, th).data;
+
+    let minX = tw, minY = th, maxX = -1, maxY = -1;
+
+    for (let y = 0; y < th; y++) {
+      for (let x = 0; x < tw; x++) {
+        if (data[(y * tw + x) * 4 + 3] > 12) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+
+    if (maxX < 0) return img;
+
+    const x0 = Math.max(0, Math.floor((minX - 1) / k));
+    const y0 = Math.max(0, Math.floor((minY - 1) / k));
+    const x1 = Math.min(sw, Math.ceil((maxX + 2) / k));
+    const y1 = Math.min(sh, Math.ceil((maxY + 2) / k));
+
+    const cw = x1 - x0;
+    const ch = y1 - y0;
+
+    // Ha alig van levágnivaló, marad az eredeti
+    if (cw >= sw * 0.97 && ch >= sh * 0.97) return img;
+    if (cw < 4 || ch < 4) return img;
+
+    const out = document.createElement("canvas");
+    out.width = cw;
+    out.height = ch;
+    out.getContext("2d").drawImage(img, x0, y0, cw, ch, 0, 0, cw, ch);
+
+    return out;
+  } catch (e) {
+    return img;
+  }
+}
+
 // ---- Színsegédek --------------------------------------------------------
 // amount > 0: világosítás, amount < 0: sötétítés
 function shade(rgb, amount) {
@@ -414,7 +480,7 @@ function fallbackRgb(item) {
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 // ---- Elrendezés: sávok négyzet alakú egységekkel -------------------------
-// Egy sáv 2 egység magas, minden egység négyzet.
+// Egy sáv 2 egység magas, minden egység (közel) négyzet.
 //  - bundle: 2x2 kártya, mellette a tartalma
 //  - skin:   1x2 magas kártya
 //  - egyéb tárgy / emote: 1x1 kocka, kettesével egymás fölött
@@ -530,7 +596,7 @@ function createBandLayout(items, W, H) {
     const u = Math.min(uByWidth, uByHeight, MAX_UNIT);
 
     if (u > 0 && (!best || u > best.u + 0.01)) {
-      best = { bands, u };
+      best = { bands, u, maxW };
     }
   }
 
@@ -550,19 +616,34 @@ function roundedRectPath(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+// Szövegtörés szóközöknél és kötőjeleknél is
+// (pl. "Giggity-Giggity-Goo!" -> "Giggity-" / "Giggity-" / "Goo!")
 function wrapText(ctx, text, maxWidth) {
-  const words = String(text).split(/\s+/);
+  const tokens = [];
+
+  String(text)
+    .split(/\s+/)
+    .filter(Boolean)
+    .forEach(word => {
+      const pieces = word.match(/[^-]+-*|-+/g) || [word];
+      pieces.forEach((p, i) => tokens.push({ text: p, glue: i > 0 }));
+    });
+
   const lines = [];
   let line = "";
 
-  for (const word of words) {
-    const test = line ? line + " " + word : word;
+  for (const t of tokens) {
+    const test = line
+      ? t.glue
+        ? line + t.text
+        : line + " " + t.text
+      : t.text;
 
-    if (ctx.measureText(test).width <= maxWidth || !line) {
+    if (!line || ctx.measureText(test).width <= maxWidth) {
       line = test;
     } else {
       lines.push(line);
-      line = word;
+      line = t.text;
     }
   }
 
@@ -573,41 +654,78 @@ function wrapText(ctx, text, maxWidth) {
 const FONT_FAMILY =
   `"Barlow Condensed","Arial Narrow","Roboto Condensed",Arial,sans-serif`;
 
-function drawLabel(ctx, item, x, y, w, h, tall, u) {
+// A felirat méretének és sortörésének meghatározása
+function layoutLabel(ctx, item, w, u, tall) {
   const pad = clamp(u * 0.09, 4, 12);
   const maxWidth = w - pad * 2;
 
   const base =
     item.isBundle ? 0.22 : item.isSkin ? 0.19 : tall ? 0.18 : 0.165;
 
-  let fontSize = Math.min(base * u, 34);
-  const minFont = 8;
+  const startFont = Math.min(base * u, 34);
+  const minFont = clamp(u * 0.12, 9, 14);
+  const baseLines = item.isBundle || item.isSkin || tall ? 3 : 2;
+  const text = item.name || "Unknown";
 
-  let lines = [];
+  function attempt(font, limit) {
+    ctx.font = `bold ${font}px ${FONT_FAMILY}`;
+    const lines = wrapText(ctx, text, maxWidth);
 
-  while (fontSize >= minFont) {
-    ctx.font = `bold ${fontSize}px ${FONT_FAMILY}`;
-    lines = wrapText(ctx, item.name || "Unknown", maxWidth);
+    const fits = lines.every(l => ctx.measureText(l).width <= maxWidth);
 
-    if (
-      lines.length <= 3 &&
-      lines.every(l => ctx.measureText(l).width <= maxWidth)
-    ) {
-      break;
-    }
-
-    fontSize -= 0.5;
+    if (fits && (!limit || lines.length <= limit)) return lines;
+    return null;
   }
 
-  fontSize = Math.max(fontSize, minFont);
-  ctx.font = `bold ${fontSize}px ${FONT_FAMILY}`;
-  lines = wrapText(ctx, item.name || "Unknown", maxWidth);
+  let found = null;
 
-  const lineHeight = fontSize * 1.1;
-  const textHeight = lines.length * lineHeight;
+  // Előbb nagyobb betű, kevesebb sor; végül kisebb betű, több sor
+  const passes = [
+    [baseLines, Math.min(startFont, Math.max(minFont, startFont * 0.75))],
+    [baseLines + 1, Math.min(startFont, Math.max(minFont, startFont * 0.75))],
+    [baseLines, minFont],
+    [baseLines + 1, minFont]
+  ];
+
+  for (const [limit, floor] of passes) {
+    for (let f = startFont; f >= floor && !found; f -= 0.5) {
+      const lines = attempt(f, limit);
+      if (lines) found = { font: f, lines };
+    }
+
+    if (found) break;
+  }
+
+  // Végső tartalék: a leghosszabb szó is elférjen, akár kisebb betűvel
+  if (!found) {
+    for (let f = Math.min(minFont, startFont); f >= 6 && !found; f -= 0.5) {
+      const lines = attempt(f, 0);
+      if (lines) found = { font: f, lines };
+    }
+  }
+
+  if (!found) {
+    ctx.font = `bold 6px ${FONT_FAMILY}`;
+    found = { font: 6, lines: wrapText(ctx, text, maxWidth) };
+  }
+
+  const lineHeight = found.font * 1.1;
+
+  return {
+    font: found.font,
+    lines: found.lines,
+    lineHeight,
+    pad,
+    maxWidth,
+    height: found.lines.length * lineHeight + pad * 2
+  };
+}
+
+function drawLabel(ctx, label, x, y, w, h, u) {
+  const { pad, lines, lineHeight, font, maxWidth } = label;
 
   // Sötét átmenet a kártya alján
-  const overlayH = Math.min(h * 0.62, textHeight + pad * 2.8);
+  const overlayH = Math.min(h * 0.7, label.height + pad * 1.5);
   const grad = ctx.createLinearGradient(0, y + h - overlayH, 0, y + h);
   grad.addColorStop(0, "rgba(0,0,0,0)");
   grad.addColorStop(1, "rgba(0,0,0,0.82)");
@@ -616,7 +734,7 @@ function drawLabel(ctx, item, x, y, w, h, tall, u) {
   ctx.fillRect(x, y + h - overlayH, w, overlayH);
 
   ctx.save();
-  ctx.font = `bold ${fontSize}px ${FONT_FAMILY}`;
+  ctx.font = `bold ${font}px ${FONT_FAMILY}`;
   ctx.fillStyle = "#ffffff";
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
@@ -670,58 +788,26 @@ function drawWithShadow(ctx, img, dx, dy, dw, dh, u) {
   ctx.restore();
 }
 
-function drawArt(ctx, art, isOffer, item, x, y, w, h, tall, u) {
-  if (!art) return;
+// A (levágott) kép a megadott dobozba illesztve, teljes egészében látszik
+function drawArt(ctx, art, bx, by, bw, bh, u) {
+  if (!art || bw <= 0 || bh <= 0) return;
 
-  const contain = Math.min(w / art.width, h / art.height);
-  const cover = Math.max(w / art.width, h / art.height);
-
-  let scale;
-  let cy;
-
-  if (item.isBundle) {
-    // Bundle: a teljes kép látszódjon (a felirat fölött)
-    const areaW = w * 0.96;
-    const areaH = h * 0.86;
-    scale = Math.min(areaW / art.width, areaH / art.height);
-    cy = y + h * 0.45;
-  } else if (isOffer) {
-    // A shop saját renderje: majdnem kitölti a kártyát
-    scale = Math.min(contain * 1.12, cover);
-    cy = y + h / 2;
-  } else if (item.isSkin) {
-    scale = cover;
-    cy = y + h / 2;
-  } else {
-    // Kisebb tárgyak: középen, a felirat fölött
-    const areaH = h * 0.78;
-    scale = Math.min((w * 0.92) / art.width, (areaH * 0.92) / art.height);
-
-    if (tall) scale *= 1.25;
-    cy = y + areaH / 2 + h * 0.03;
-  }
-
+  const scale = Math.min(bw / art.width, bh / art.height);
   const iw = art.width * scale;
   const ih = art.height * scale;
 
-  const dx = x + (w - iw) / 2;
-  const dy = cy - ih / 2;
-
-  if (isOffer) {
-    ctx.drawImage(art, dx, dy, iw, ih);
-  } else {
-    drawWithShadow(ctx, art, dx, dy, iw, ih, u);
-  }
+  drawWithShadow(
+    ctx, art,
+    bx + (bw - iw) / 2, by + (bh - ih) / 2,
+    iw, ih, u
+  );
 }
 
-// Bundle-kép összeállítása a tagok képeiből:
+// Bundle-kép összeállítása a tagok képeiből a megadott dobozban:
 // a skin(ek) nagyban jobb oldalon, a többi tárgy rácsban bal oldalon.
-function drawComposite(ctx, parts, x, y, w, h, u) {
+function drawComposite(ctx, parts, bx, by, bw, bh, u) {
   const skins = parts.filter(p => p.isSkin);
   const others = parts.filter(p => !p.isSkin);
-
-  const areaTop = y + h * 0.03;
-  const areaH = h * 0.82; // alul a felirat marad
 
   function drawContain(img, ax, ay, aw, ah, zoom = 1) {
     const scale = Math.min(aw / img.width, ah / img.height) * zoom;
@@ -747,7 +833,7 @@ function drawComposite(ctx, parts, x, y, w, h, u) {
     list.forEach((p, i) => {
       const c = i % cols;
       const r = Math.floor(i / cols);
-      drawContain(p.img, ax + c * cw, ay + r * ch, cw, ch, 0.9);
+      drawContain(p.img, ax + c * cw, ay + r * ch, cw, ch, 0.92);
     });
   }
 
@@ -755,18 +841,18 @@ function drawComposite(ctx, parts, x, y, w, h, u) {
     const cw = aw / list.length;
 
     list.forEach((p, i) => {
-      drawContain(p.img, ax + i * cw, ay, cw, ah, 1.05);
+      drawContain(p.img, ax + i * cw, ay, cw, ah, 1);
     });
   }
 
   if (skins.length && others.length) {
-    const skinW = w * 0.56;
-    drawGrid(others, x + w * 0.02, areaTop, w - skinW - w * 0.02, areaH);
-    drawRow(skins, x + w - skinW, areaTop, skinW, areaH);
+    const skinW = bw * 0.55;
+    drawGrid(others, bx, by, bw - skinW, bh);
+    drawRow(skins, bx + bw - skinW, by, skinW, bh);
   } else if (skins.length) {
-    drawRow(skins, x, areaTop, w, areaH);
+    drawRow(skins, bx, by, bw, bh);
   } else {
-    drawGrid(others, x, areaTop, w, areaH);
+    drawGrid(others, bx, by, bw, bh);
   }
 }
 
@@ -781,17 +867,26 @@ function drawTile(ctx, imgs, tile, x, y, w, h, u) {
 
   drawBackground(ctx, imgs.bg, item, x, y, w, h);
 
+  // A felirat helye előre kiszámolva, hogy a kép ne csússzon rá
+  const label = layoutLabel(ctx, item, w, u, tall);
+
+  // Mennyire nyúlhat a kép a felirat sávjába:
+  // a bundle és a skin képe kicsit rá, a kis tárgyaké alig
+  const overlap = item.isBundle ? 0.7 : item.isSkin ? 0.45 : 0.9;
+
+  const pad = clamp(u * 0.06, 3, 10);
+  const bx = x + pad;
+  const by = y + pad;
+  const bw = w - pad * 2;
+  const bh = h - pad * 1.5 - label.height * overlap;
+
   if (imgs.parts && imgs.parts.length) {
-    drawComposite(ctx, imgs.parts, x, y, w, h, u);
+    drawComposite(ctx, imgs.parts, bx, by, bw, bh, u);
   } else {
-    const isOffer = !!imgs.offer;
-    drawArt(
-      ctx, imgs.offer || imgs.main, isOffer,
-      item, x, y, w, h, tall, u
-    );
+    drawArt(ctx, imgs.offer || imgs.main, bx, by, bw, bh, u);
   }
 
-  drawLabel(ctx, item, x, y, w, h, tall, u);
+  drawLabel(ctx, label, x, y, w, h, u);
 
   ctx.restore();
 
@@ -827,7 +922,7 @@ async function generate() {
       throw new Error("Nem sikerült elrendezni a tárgyakat.");
     }
 
-    const { bands, u } = layout;
+    const { bands, u, maxW } = layout;
 
     // Betűtípus előtöltése (ha az oldalon be van linkelve)
     try {
@@ -835,7 +930,7 @@ async function generate() {
     } catch (e) { /* nem gond, marad a tartalék betű */ }
 
     // Képek párhuzamos betöltése (URL szerint egyszer)
-    const urlCache = new Map();
+    const rawCache = new Map();
     const urls = new Set();
 
     for (const item of cosmetics) {
@@ -847,18 +942,26 @@ async function generate() {
     }
 
     await Promise.all(
-      [...urls].map(async url => urlCache.set(url, await loadImage(url)))
+      [...urls].map(async url => rawCache.set(url, await loadImage(url)))
     );
 
+    // A tárgyképek átlátszó szegélye levágva (a háttér marad az eredeti)
+    const artCache = new Map();
+    const art = url => {
+      if (!url) return null;
+      if (!artCache.has(url)) {
+        artCache.set(url, trimTransparent(rawCache.get(url) || null));
+      }
+      return artCache.get(url);
+    };
+
     const imageSet = item => ({
-      main: urlCache.get(item.image) || null,
-      offer: item.offerImage && !item.parts
-        ? urlCache.get(item.offerImage) || null
-        : null,
-      bg: item.bgImage ? urlCache.get(item.bgImage) || null : null,
+      main: art(item.image),
+      offer: item.offerImage && !item.parts ? art(item.offerImage) : null,
+      bg: item.bgImage ? rawCache.get(item.bgImage) || null : null,
       parts: item.parts
         ? item.parts
-            .map(p => ({ img: urlCache.get(p.image) || null, isSkin: p.isSkin }))
+            .map(p => ({ img: art(p.image), isSkin: p.isSkin }))
             .filter(p => p.img)
         : null
     });
@@ -872,17 +975,25 @@ async function generate() {
     // A teljes blokk függőlegesen középre kerül
     const top = (H - totalH) / 2;
 
+    // Minden sáv ugyanolyan széles: a rövidebb sorok kártyái kicsit
+    // szélesebbek lesznek, így a sorok szélei egy vonalba esnek.
+    const fullW = maxW * u + (maxW - 1) * GAP;
+
     let tileCount = 0;
 
     bands.forEach((band, bi) => {
       const y0 = top + bi * (bandH + GAP);
 
-      // minden sáv vízszintesen középre kerül
-      const bandW = band.w * u + (band.w - 1) * GAP;
+      const uw = Math.min(
+        (fullW - (band.w - 1) * GAP) / band.w,
+        u * MAX_STRETCH
+      );
+
+      const bandW = band.w * uw + (band.w - 1) * GAP;
       let x = (W - bandW) / 2;
 
       for (const col of band.cols) {
-        const colW = col.units * u + (col.units - 1) * GAP;
+        const colW = col.units * uw + (col.units - 1) * GAP;
         let y = y0;
 
         for (const tile of col.tiles) {
